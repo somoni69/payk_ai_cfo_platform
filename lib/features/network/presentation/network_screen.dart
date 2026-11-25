@@ -603,7 +603,7 @@ class _NetworkViewState extends State<_NetworkView> {
                             store.location!.isNotEmpty) ...[
                           Icon(
                             TablerIcons.map_pin,
-                            size: 13,
+                            size: 14,
                             color: colors.textSecondary,
                           ),
                           const SizedBox(width: 3),
@@ -863,7 +863,7 @@ class _NetworkViewState extends State<_NetworkView> {
                     children: [
                       Icon(
                         TablerIcons.receipt,
-                        size: 13,
+                        size: 14,
                         color: colors.textSecondary,
                       ),
                       const SizedBox(width: 4),
@@ -1061,7 +1061,7 @@ class _NetworkViewState extends State<_NetworkView> {
               alignment: Alignment.center,
               child: Icon(
                 TablerIcons.building_store,
-                size: 32,
+                size: 24,
                 color: colors.brand,
               ),
             ),

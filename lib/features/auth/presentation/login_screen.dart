@@ -191,7 +191,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 children: [
                                   Icon(
                                     TablerIcons.world,
-                                    size: 15,
+                                    size: 16,
                                     color: colors.brand,
                                   ),
                                   const SizedBox(width: 6),
@@ -208,7 +208,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   const SizedBox(width: 4),
                                   Icon(
                                     TablerIcons.chevron_down,
-                                    size: 13,
+                                    size: 14,
                                     color: colors.textSecondary,
                                   ),
                                 ],
@@ -380,7 +380,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           children: [
                             Icon(
                               TablerIcons.shield_check,
-                              size: 15,
+                              size: 16,
                               color: colors.textSecondary,
                             ),
                             const SizedBox(width: 6),
@@ -520,7 +520,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           color: colors.brand,
                         ),
                       )
-                    : Icon(_getBiometricIcon(), size: 44, color: colors.brand),
+                    : Icon(_getBiometricIcon(), size: 40, color: colors.brand),
               ),
             ),
           ),

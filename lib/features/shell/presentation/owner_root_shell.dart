@@ -54,7 +54,7 @@ class OwnerRootShell extends StatelessWidget {
                   if (router.canPop()) {
                     router.pop();
                   } else {
-                    router.go('/more');
+                    router.go('/dashboard');
                   }
                 },
                 icon: const BackButtonIcon(),

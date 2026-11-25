@@ -10,7 +10,9 @@ import '../../../core/theme/theme_extensions.dart';
 import '../../../presentation/widgets/ledger_barcode_scanner.dart';
 import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
+import '../domain/loyalty_sizes.dart';
 import 'loyalty_format.dart';
+import 'loyalty_size_offers.dart';
 
 class LoyaltyPosTab extends StatefulWidget {
   const LoyaltyPosTab({
@@ -18,11 +20,15 @@ class LoyaltyPosTab extends StatefulWidget {
     required this.terminals,
     required this.programEnabled,
     required this.canManage,
+    this.canEditSizes = false,
+    this.codeDigits = kDefaultPaykCodeDigits,
   });
 
   final List<LoyaltyTerminal> terminals;
   final bool programEnabled;
   final bool canManage;
+  final bool canEditSizes;
+  final int codeDigits;
 
   @override
   State<LoyaltyPosTab> createState() => _LoyaltyPosTabState();
@@ -149,8 +155,10 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
 
   Future<void> _identify() async {
     final terminal = _terminalId;
-    final code = _code.text.trim();
-    if (terminal == null || code.isEmpty) return;
+    final raw = _code.text.trim();
+    if (terminal == null || raw.isEmpty) return;
+    final parsed = parsePaykCode(raw, digits: widget.codeDigits);
+    final code = parsed?.code ?? raw;
     await _guard(() async {
       final next = await _repo.identify(terminalId: terminal, code: code);
       _commitKey = null;
@@ -272,7 +280,10 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
         ],
         const SizedBox(height: 8),
         Text(
-          language.translate('loyalty_pos_code_hint'),
+          language.translate(
+            'loyalty_pos_code_hint',
+            params: {'n': widget.codeDigits},
+          ),
           style: text.captionSans.copyWith(color: colors.textSecondary),
         ),
         const SizedBox(height: 8),
@@ -281,7 +292,7 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
             Expanded(
               child: TextField(
                 controller: _code,
-                keyboardType: TextInputType.number,
+                keyboardType: TextInputType.text,
                 decoration: InputDecoration(
                   labelText: language.translate('loyalty_pos_code'),
                 ),
@@ -300,6 +311,19 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
           const SizedBox(height: 12),
           _Banner(
             '${member.name} · ${member.phone}\n${loyaltyStatusLabel(language, member.status)} · ${language.translate('loyalty_balance')} ${formatLocalizedNumber(context, member.balance, minimumFractionDigits: 2, maximumFractionDigits: 2)}',
+          ),
+          MemberSizesSection(
+            member: member,
+            canEdit: widget.canEditSizes,
+            onSaved: (updated) {
+              if (_pos == null) return;
+              setState(
+                () => _pos = LoyaltyPosState(
+                  preview: _pos!.preview,
+                  member: updated,
+                ),
+              );
+            },
           ),
           const SizedBox(height: 8),
           TextField(
@@ -384,7 +408,40 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
               ),
             ],
           ),
-          if (!preview.coinSuggested)
+          if (preview.canSuggestRound) ...[
+            const SizedBox(height: 4),
+            OutlinedButton.icon(
+              onPressed: _busy || preview.roundSuggested
+                  ? null
+                  : () => _guard(() async {
+                      final next = await _repo.suggestRound(preview.id);
+                      _accept(next, pricedNow: false);
+                    }),
+              icon: const Icon(TablerIcons.coins, size: 18),
+              label: Text(
+                preview.roundSuggested
+                    ? language.translate('loyalty_pos_round_sent')
+                    : language.translate(
+                        'loyalty_pos_suggest_round',
+                        params: {
+                          'burn': formatLocalizedNumber(
+                            context,
+                            preview.roundBurn!,
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          ),
+                          'cash': formatLocalizedNumber(
+                            context,
+                            preview.roundCash!,
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          ),
+                        },
+                      ),
+              ),
+            ),
+          ],
+          if (!preview.coinSuggested && preview.coin10Available)
             TextButton(
               onPressed: _busy
                   ? null
@@ -405,7 +462,13 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
+          runSpacing: 8,
           children: [
+            OutlinedButton.icon(
+              onPressed: () => showOfferCodeSheet(context),
+              icon: const Icon(TablerIcons.tag, size: 16),
+              label: Text(language.translate('loyalty_offer_code_btn')),
+            ),
             OutlinedButton(
               onPressed: _terminalId == null ? null : _returnBill,
               child: Text(language.translate('loyalty_pos_return')),
@@ -716,6 +779,11 @@ class _Quote extends StatelessWidget {
         language.translate('loyalty_pos_mode'),
         loyaltyModeLabel(language, preview.mode),
       ),
+      if (preview.amountBeforeCoupon != null && preview.coupon.applied)
+        (
+          language.translate('loyalty_pos_before_coupon'),
+          money(preview.amountBeforeCoupon!),
+        ),
       (language.translate('loyalty_pos_earn'), money(preview.earn)),
       (language.translate('loyalty_pos_burn'), money(preview.burn)),
       (language.translate('loyalty_pos_coin'), money(preview.coin)),

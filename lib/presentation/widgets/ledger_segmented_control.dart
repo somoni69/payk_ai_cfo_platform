@@ -126,33 +126,38 @@ class _SegmentItemView<T> extends StatelessWidget {
       splashColor: colors.brand.withValues(alpha: 0.08),
       highlightColor: Colors.transparent,
       child: Center(
-        child: AnimatedScale(
-          scale: selected ? 1.03 : 1.0,
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (item.icon != null) ...[
-                Icon(item.icon, size: 16, color: foreground),
-                const SizedBox(width: 6),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: AnimatedScale(
+            scale: selected ? 1.02 : 1.0,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (item.icon != null) ...[
+                  Icon(item.icon, size: 16, color: foreground),
+                  const SizedBox(width: 5),
+                ],
+                Flexible(
+                  child: AnimatedDefaultTextStyle(
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    style: textStyles.captionSans.copyWith(
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                      color: foreground,
+                    ),
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
               ],
-              AnimatedDefaultTextStyle(
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                style: textStyles.captionSans.copyWith(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: foreground,
-                ),
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),

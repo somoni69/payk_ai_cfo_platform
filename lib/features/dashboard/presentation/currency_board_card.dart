@@ -787,7 +787,7 @@ class _CurrencyBoardCardState extends State<CurrencyBoardCard> {
                   ),
                   child: Icon(
                     TablerIcons.building_bank,
-                    size: 15,
+                    size: 16,
                     color: colors.brand,
                   ),
                 ),

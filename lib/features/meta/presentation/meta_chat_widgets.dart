@@ -221,7 +221,7 @@ class MetaReadTicks extends StatelessWidget {
       child: ExcludeSemantics(
         child: Icon(
           read ? TablerIcons.checks : TablerIcons.check,
-          size: 15,
+          size: 16,
           color: read ? colors.brand : (color ?? colors.textTooltip),
         ),
       ),

@@ -494,7 +494,7 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
                     children: [
                       Icon(
                         TablerIcons.check,
-                        size: 13,
+                        size: 14,
                         color: colors.accentGreen,
                       ),
                       const SizedBox(width: 4),
@@ -616,7 +616,7 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
             children: [
               Icon(
                 TablerIcons.movie_off,
-                size: 48,
+                size: 40,
                 color: colors.textSecondary,
               ),
               const SizedBox(height: 12),

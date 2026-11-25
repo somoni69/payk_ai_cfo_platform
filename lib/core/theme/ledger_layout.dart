@@ -9,6 +9,30 @@ const kLedgerModalHeightFactor = 0.88;
 /// Top corners of the AI assistant and every content sheet.
 const kLedgerModalTopRadius = 16.0;
 
+/// Единая шкала размеров иконок во всём приложении PAYK.
+abstract final class LedgerIconSize {
+  /// Мелкие бейджи, индикаторы, мета-строки.
+  static const double xs = 14;
+
+  /// Шевроны, чипы, компактные встроенные действия.
+  static const double sm = 16;
+
+  /// Кнопки (Elevated/Outlined/Text), поля поиска, иконки заголовков секций.
+  static const double md = 18;
+
+  /// AppBar, IconButton, карточки KPI/разделов, элементы списков, FAB.
+  static const double lg = 20;
+
+  /// Нижняя панель навигации.
+  static const double nav = 22;
+
+  /// Крупные акцентные иконки в hero-блоках и карточках.
+  static const double hero = 24;
+
+  /// Пустые состояния и экраны ошибок.
+  static const double empty = 40;
+}
+
 /// Max height of a content modal: 88% of the screen, never taller than the
 /// remaining space above the keyboard.
 double ledgerModalHeightOf(BuildContext context) {

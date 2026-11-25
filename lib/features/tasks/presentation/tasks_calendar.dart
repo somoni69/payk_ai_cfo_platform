@@ -52,75 +52,23 @@ extension _TasksCalendarBuilders on _TasksViewMixin {
         // Segmented Mode Switcher: [ Календарь | Гант ]
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: Container(
+          child: LedgerSegmentedControl<bool>(
             height: 38,
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: colors.surfaceNested,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => _rebuild(() => _isGanttMode = false),
-                    child: Container(
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: !_isGanttMode
-                            ? colors.surface
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(8),
-                        border: !_isGanttMode
-                            ? Border.all(color: colors.border)
-                            : null,
-                      ),
-                      child: Text(
-                        language.translate('tasks_view_mode_calendar'),
-                        style: textStyles.captionSans.copyWith(
-                          fontWeight: !_isGanttMode
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                          color: !_isGanttMode
-                              ? colors.brand
-                              : colors.textSecondary,
-                          fontSize: 12.5,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: GestureDetector(
-                    onTap: () => _rebuild(() => _isGanttMode = true),
-                    child: Container(
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _isGanttMode
-                            ? colors.surface
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(8),
-                        border: _isGanttMode
-                            ? Border.all(color: colors.border)
-                            : null,
-                      ),
-                      child: Text(
-                        language.translate('tasks_view_mode_gantt'),
-                        style: textStyles.captionSans.copyWith(
-                          fontWeight: _isGanttMode
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                          color: _isGanttMode
-                              ? colors.brand
-                              : colors.textSecondary,
-                          fontSize: 12.5,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            selectedValue: _isGanttMode,
+            onValueChanged: (value) {
+              HapticFeedback.selectionClick();
+              _rebuild(() => _isGanttMode = value);
+            },
+            segments: [
+              LedgerSegmentItem(
+                value: false,
+                label: language.translate('tasks_view_mode_calendar'),
+              ),
+              LedgerSegmentItem(
+                value: true,
+                label: language.translate('tasks_view_mode_gantt'),
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -132,209 +80,262 @@ extension _TasksCalendarBuilders on _TasksViewMixin {
               : RefreshIndicator(
                   onRefresh: () => _refreshTasks(context),
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                    primary: false,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(
+                      16,
+                      4,
+                      16,
+                      16 + kLiquidNavClearance,
+                    ),
                     children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            language.translate(
-                              'tasks_calendar_month_year',
-                              params: {
-                                'month': monthNames[month - 1],
-                                'year': year,
-                              },
-                            ),
-                            style: textStyles.h2Sans.copyWith(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Row(
-                            children: [
-                              IconButton(
-                                icon: const Icon(TablerIcons.chevron_left),
-                                tooltip: language.translate('common_previous'),
-                                onPressed: () {
-                                  _rebuild(() {
-                                    _calendarMonth = DateTime(
-                                      year,
-                                      month - 1,
-                                      1,
-                                    );
-                                    _selectedCalendarDay = null;
-                                  });
-                                },
-                              ),
-                              TextButton(
-                                onPressed: () {
-                                  _rebuild(() {
-                                    _calendarMonth = DateTime.now();
-                                    _selectedCalendarDay = DateTime.now();
-                                  });
-                                },
-                                child: Text(
-                                  language.translate('tasks_calendar_today'),
-                                  style: textStyles.captionSans.copyWith(
-                                    color: colors.brand,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                              IconButton(
-                                icon: const Icon(TablerIcons.chevron_right),
-                                tooltip: language.translate('common_next'),
-                                onPressed: () {
-                                  _rebuild(() {
-                                    _calendarMonth = DateTime(
-                                      year,
-                                      month + 1,
-                                      1,
-                                    );
-                                    _selectedCalendarDay = null;
-                                  });
-                                },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        language.translate('tasks_calendar_workload_hint'),
-                        style: textStyles.captionSans.copyWith(
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      GridView.builder(
-                        padding: EdgeInsets.zero,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 7,
-                              mainAxisSpacing: 4,
-                              crossAxisSpacing: 4,
-                              childAspectRatio: 1.5,
-                            ),
-                        itemCount: 7,
-                        itemBuilder: (context, index) {
-                          return Center(
-                            child: Text(
-                              weekdayLabels[index],
-                              style: textStyles.captionSans.copyWith(
-                                fontWeight: FontWeight.w600,
-                                color: colors.textSecondary,
-                                fontSize: 11,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox(height: 4),
-                      GridView.builder(
-                        padding: EdgeInsets.zero,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate:
-                            const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 7,
-                              mainAxisSpacing: 4,
-                              crossAxisSpacing: 4,
-                              childAspectRatio: 1.0,
-                            ),
-                        itemCount: 42,
-                        itemBuilder: (context, index) {
-                          final day = gridDates[index];
-                          final isCurrentMonth = day.month == month;
-                          final isToday = DateUtils.isSameDay(
-                            day,
-                            DateTime.now(),
-                          );
-                          final isSelected =
-                              _selectedCalendarDay != null &&
-                              DateUtils.isSameDay(day, _selectedCalendarDay);
-                          final dayTasks =
-                              tasksByDay[DateUtils.dateOnly(day)] ??
-                              const <Task>[];
-
-                          return GestureDetector(
-                            onTap: () {
-                              _rebuild(() {
-                                _selectedCalendarDay = day;
-                              });
-                            },
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? colors.brand.withValues(alpha: 0.15)
-                                    : isCurrentMonth
-                                    ? colors.surface
-                                    : colors.background,
-                                borderRadius: BorderRadius.circular(8),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? colors.brand
-                                      : isToday
-                                      ? colors.brand.withValues(alpha: 0.5)
-                                      : colors.border,
-                                  width: isSelected ? 1.5 : 1.0,
-                                ),
-                              ),
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    '${day.day}',
-                                    style: textStyles.smallMono.copyWith(
-                                      fontWeight: isToday || isSelected
-                                          ? FontWeight.w500
-                                          : FontWeight.w400,
-                                      color: isCurrentMonth
-                                          ? (isToday
-                                                ? colors.brand
-                                                : colors.textPrimary)
-                                          : colors.textTooltip,
+                      LedgerCard(
+                        borderRadius: 12,
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    language.translate(
+                                      'tasks_calendar_month_year',
+                                      params: {
+                                        'month': monthNames[month - 1],
+                                        'year': year,
+                                      },
                                     ),
+                                    style: textStyles.h2Sans.copyWith(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
-                                  if (dayTasks.isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Row(
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: dayTasks.take(3).map((t) {
-                                        Color dotColor = colors.brand;
-                                        if (t.priority == TaskPriority.urgent) {
-                                          dotColor = colors.accentRed;
-                                        } else if (t.priority ==
-                                            TaskPriority.high) {
-                                          dotColor = colors.accentAmber;
-                                        } else if (t.priority ==
-                                            TaskPriority.low) {
-                                          dotColor = colors.accentGreen;
-                                        }
-                                        return Container(
-                                          width: 5,
-                                          height: 5,
-                                          margin: const EdgeInsets.symmetric(
-                                            horizontal: 1,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: dotColor,
-                                          ),
-                                        );
-                                      }).toList(),
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(
+                                        TablerIcons.chevron_left,
+                                        size: LedgerIconSize.lg,
+                                      ),
+                                      tooltip: language.translate(
+                                        'common_previous',
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () {
+                                        _rebuild(() {
+                                          _calendarMonth = DateTime(
+                                            year,
+                                            month - 1,
+                                            1,
+                                          );
+                                          _selectedCalendarDay = null;
+                                        });
+                                      },
+                                    ),
+                                    TextButton(
+                                      onPressed: () {
+                                        _rebuild(() {
+                                          _calendarMonth = DateTime.now();
+                                          _selectedCalendarDay = DateTime.now();
+                                        });
+                                      },
+                                      style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: Text(
+                                        language.translate(
+                                          'tasks_calendar_today',
+                                        ),
+                                        style: textStyles.captionSans.copyWith(
+                                          color: colors.brand,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        TablerIcons.chevron_right,
+                                        size: LedgerIconSize.lg,
+                                      ),
+                                      tooltip: language.translate(
+                                        'common_next',
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () {
+                                        _rebuild(() {
+                                          _calendarMonth = DateTime(
+                                            year,
+                                            month + 1,
+                                            1,
+                                          );
+                                          _selectedCalendarDay = null;
+                                        });
+                                      },
                                     ),
                                   ],
-                                ],
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              language.translate('tasks_calendar_workload_hint'),
+                              style: textStyles.captionSans.copyWith(
+                                color: colors.textSecondary,
                               ),
                             ),
-                          );
-                        },
+                            const SizedBox(height: 10),
+                            GridView.builder(
+                              padding: EdgeInsets.zero,
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 7,
+                                    mainAxisSpacing: 4,
+                                    crossAxisSpacing: 4,
+                                    childAspectRatio: 1.5,
+                                  ),
+                              itemCount: 7,
+                              itemBuilder: (context, index) {
+                                return Center(
+                                  child: Text(
+                                    weekdayLabels[index],
+                                    style: textStyles.captionSans.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: colors.textSecondary,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 4),
+                            GridView.builder(
+                              padding: EdgeInsets.zero,
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 7,
+                                    mainAxisSpacing: 4,
+                                    crossAxisSpacing: 4,
+                                    childAspectRatio: 1.0,
+                                  ),
+                              itemCount: 42,
+                              itemBuilder: (context, index) {
+                                final day = gridDates[index];
+                                final isCurrentMonth = day.month == month;
+                                final isToday = DateUtils.isSameDay(
+                                  day,
+                                  DateTime.now(),
+                                );
+                                final isSelected =
+                                    _selectedCalendarDay != null &&
+                                    DateUtils.isSameDay(
+                                      day,
+                                      _selectedCalendarDay,
+                                    );
+                                final dayTasks =
+                                    tasksByDay[DateUtils.dateOnly(day)] ??
+                                    const <Task>[];
+
+                                return GestureDetector(
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    _rebuild(() {
+                                      _selectedCalendarDay = day;
+                                    });
+                                  },
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: isSelected
+                                          ? colors.brand.withValues(alpha: 0.14)
+                                          : isCurrentMonth
+                                          ? colors.surface
+                                          : colors.background,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? colors.brand
+                                            : isToday
+                                            ? colors.brand.withValues(
+                                                alpha: 0.5,
+                                              )
+                                            : colors.border,
+                                        width: isSelected ? 1.5 : 1.0,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          '${day.day}',
+                                          style: textStyles.smallMono.copyWith(
+                                            fontWeight: isToday || isSelected
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
+                                            color: isCurrentMonth
+                                                ? (isToday
+                                                      ? colors.brand
+                                                      : colors.textPrimary)
+                                                : colors.textTooltip,
+                                          ),
+                                        ),
+                                        if (dayTasks.isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: dayTasks.take(3).map((t) {
+                                              Color dotColor = colors.brand;
+                                              if (t.priority ==
+                                                  TaskPriority.urgent) {
+                                                dotColor = colors.accentRed;
+                                              } else if (t.priority ==
+                                                  TaskPriority.high) {
+                                                dotColor = colors.accentAmber;
+                                              } else if (t.priority ==
+                                                  TaskPriority.low) {
+                                                dotColor = colors.accentGreen;
+                                              }
+                                              return Container(
+                                                width: 5,
+                                                height: 5,
+                                                margin:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 1,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: dotColor,
+                                                ),
+                                              );
+                                            }).toList(),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
                       ),
-                      const SizedBox(height: 20),
+                      const SizedBox(height: 16),
                       if (_selectedCalendarDay != null) ...[
                         Text(
                           language.translate(
@@ -392,13 +393,9 @@ extension _TasksCalendarBuilders on _TasksViewMixin {
     final language = context.watch<LanguageCubit>();
 
     if (dayTasks.isEmpty) {
-      return Container(
+      return LedgerCard(
+        borderRadius: 12,
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: colors.border),
-        ),
         child: Center(
           child: Text(
             language.translate('tasks_calendar_empty_day'),
@@ -410,24 +407,21 @@ extension _TasksCalendarBuilders on _TasksViewMixin {
 
     return Column(
       children: dayTasks.map((task) {
-        return GestureDetector(
-          onTap: () {
-            if (task.isPersonal) {
-              _showPersonalTaskSheet(context, editing: task);
-              return;
-            }
-            if (_canManageTasks(context)) {
-              _showEditTaskBottomSheet(context, task, projects, assignees);
-            }
-          },
-          child: Container(
-            margin: const EdgeInsets.only(bottom: 8),
+        final sc = _boardStatusColors(context, task.status);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: LedgerCard(
+            borderRadius: 12,
             padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: colors.border),
-            ),
+            onTap: () {
+              if (task.isPersonal) {
+                _showPersonalTaskSheet(context, editing: task);
+                return;
+              }
+              if (_canManageTasks(context)) {
+                _showEditTaskBottomSheet(context, task, projects, assignees);
+              }
+            },
             child: Row(
               children: [
                 Container(
@@ -519,13 +513,13 @@ extension _TasksCalendarBuilders on _TasksViewMixin {
                     vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    color: colors.brand.withValues(alpha: 0.08),
+                    color: sc.bg,
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
                     language.translate(task.status.localizationKey),
                     style: textStyles.captionSans.copyWith(
-                      color: colors.brand,
+                      color: sc.fg,
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
                     ),

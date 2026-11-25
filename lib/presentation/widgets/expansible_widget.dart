@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import '../../core/theme/theme_extensions.dart';
 import 'ledger_card.dart';
 
@@ -290,7 +291,7 @@ class _SelectionOptionsState<T> extends State<_SelectionOptions<T>> {
             decoration: InputDecoration(
               isDense: true,
               hintText: MaterialLocalizations.of(context).searchFieldLabel,
-              prefixIcon: const Icon(Icons.search, size: 18),
+              prefixIcon: const Icon(TablerIcons.search, size: 18),
             ),
             onChanged: (value) => setState(() => _query = value),
           ),
@@ -298,7 +299,7 @@ class _SelectionOptionsState<T> extends State<_SelectionOptions<T>> {
         SizedBox(
           height: 280,
           child: filteredItems.isEmpty
-              ? const Center(child: Icon(Icons.search_off, size: 20))
+              ? const Center(child: Icon(TablerIcons.search_off, size: 20))
               : list,
         ),
       ],
@@ -329,7 +330,7 @@ class _SelectionOptionsState<T> extends State<_SelectionOptions<T>> {
         ),
       ),
       trailing: isSelected
-          ? Icon(Icons.check, color: colors.brand, size: 18)
+          ? Icon(TablerIcons.check, color: colors.brand, size: 18)
           : null,
       onTap: () => widget.onSelected(item),
     );

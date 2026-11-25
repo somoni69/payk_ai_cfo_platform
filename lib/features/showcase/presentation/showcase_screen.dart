@@ -5,7 +5,10 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/routing/payk_back.dart';
 import '../../../core/theme/theme_extensions.dart';
+import '../../auth/bloc/auth_bloc.dart';
+import '../../auth/bloc/auth_state.dart';
 import '../domain/showcase_models.dart';
 import '../domain/showcase_repository.dart';
 
@@ -115,8 +118,13 @@ class _ShowcaseScreenState extends State<ShowcaseScreen> {
     final textStyles = context.textStyles;
     final language = context.watch<LanguageCubit>();
     final list = _list;
+    final auth = context.watch<AuthBloc>().state;
+    final inStore = auth is AuthAuthenticated && auth.storeId != null;
 
-    return Scaffold(
+    return PaykBackScope(
+      nested: true,
+      fallback: inStore ? '/dashboard' : '/network',
+      child: Scaffold(
       backgroundColor: colors.background,
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _edit(),
@@ -204,6 +212,7 @@ class _ShowcaseScreenState extends State<ShowcaseScreen> {
           ],
         ),
       ),
+    ),
     );
   }
 

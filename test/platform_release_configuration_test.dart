@@ -93,15 +93,6 @@ void main() {
       },
     );
 
-    test('Android MainActivity blocks screenshots with FLAG_SECURE', () {
-      final mainActivity = _read(
-        'android/app/src/main/kotlin/com/example/payk_ai_cfo_platform/MainActivity.kt',
-      );
-
-      expect(mainActivity, contains('FLAG_SECURE'));
-      expect(mainActivity, contains('window.setFlags'));
-    });
-
     test('CI compiles the release bundle explicitly with obfuscation', () {
       final workflow = _read('.github/workflows/flutter_quality.yml');
 

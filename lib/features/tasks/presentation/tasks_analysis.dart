@@ -20,29 +20,37 @@ extension _TasksAnalysisBuilders on _TasksViewMixin {
       return RefreshIndicator(
         onRefresh: () => _refreshTasks(context),
         child: ListView(
+          primary: false,
           physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
           children: [
-            SizedBox(
-              height: 320,
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      language.translateMessage(error),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    ElevatedButton(
-                      onPressed: () {
-                        context.read<TasksBloc>().add(
-                          const LoadTaskAnalytics(forceRefresh: true),
-                        );
-                      },
-                      child: Text(language.translate('tasks_retry')),
-                    ),
-                  ],
-                ),
+            LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    TablerIcons.alert_triangle,
+                    size: LedgerIconSize.empty,
+                    color: colors.accentRed,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    language.translateMessage(error),
+                    style: textStyles.bodySans,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton(
+                    onPressed: () {
+                      context.read<TasksBloc>().add(
+                        const LoadTaskAnalytics(forceRefresh: true),
+                      );
+                    },
+                    child: Text(language.translate('tasks_retry')),
+                  ),
+                ],
               ),
             ),
           ],
@@ -53,34 +61,47 @@ extension _TasksAnalysisBuilders on _TasksViewMixin {
     return RefreshIndicator(
       onRefresh: () => _refreshTasks(context),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        primary: false,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          16 + kLiquidNavClearance,
+        ),
         children: [
           Row(
             children: [
-              Icon(
-                TablerIcons.alert_triangle,
-                color: colors.accentRed,
-                size: 16,
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: colors.accentRed.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  TablerIcons.alert_triangle,
+                  color: colors.accentRed,
+                  size: LedgerIconSize.sm,
+                ),
               ),
               const SizedBox(width: 8),
-              Text(
-                language.translate('tasks_analysis_overload_title'),
-                style: textStyles.captionSans.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
+              Expanded(
+                child: Text(
+                  language.translate('tasks_analysis_overload_title'),
+                  style: textStyles.bodySans.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           if (overloaded.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: colors.border),
-              ),
+            LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(16),
               child: Center(
                 child: Text(
                   language.translate('tasks_analysis_no_overload'),
@@ -97,92 +118,94 @@ extension _TasksAnalysisBuilders on _TasksViewMixin {
                   : '?';
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8.0),
-                child: Container(
+                child: LedgerCard(
+                  borderRadius: 12,
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: colors.border),
-                  ),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 12,
-                            backgroundColor: colors.brand.withValues(
-                              alpha: 0.1,
-                            ),
-                            child: Text(
-                              initial,
-                              style: textStyles.captionSans.copyWith(
-                                color: colors.brand,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 10,
-                              ),
-                            ),
+                      CircleAvatar(
+                        radius: 16,
+                        backgroundColor: colors.brand.withValues(alpha: 0.1),
+                        child: Text(
+                          initial,
+                          style: textStyles.captionSans.copyWith(
+                            color: colors.brand,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12,
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            language.translateMessage(ov.assigneeName),
-                            style: textStyles.bodySans.copyWith(
-                              fontWeight: FontWeight.w500,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                      Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colors.accentRed.withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              language.translate(
-                                'tasks_analysis_active_count',
-                                params: {'count': ov.activeCount},
-                              ),
-                              style: textStyles.captionSans.copyWith(
-                                color: colors.accentRed,
-                                fontSize: 11,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              language.translateMessage(ov.assigneeName),
+                              style: textStyles.bodySans.copyWith(
                                 fontWeight: FontWeight.w600,
+                                fontSize: 14,
                               ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                          if (ov.overdueCount > 0) ...[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.accentAmber.withValues(
-                                  alpha: 0.1,
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.accentRed.withValues(
+                                      alpha: 0.08,
+                                    ),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    language.translate(
+                                      'tasks_analysis_active_count',
+                                      params: {'count': ov.activeCount},
+                                    ),
+                                    style: textStyles.captionSans.copyWith(
+                                      color: colors.accentRed,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
                                 ),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                language.translate(
-                                  'tasks_analysis_overdue_count',
-                                  params: {'count': ov.overdueCount},
-                                ),
-                                style: textStyles.captionSans.copyWith(
-                                  color: colors.accentAmber,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                                if (ov.overdueCount > 0)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: colors.accentAmber.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      language.translate(
+                                        'tasks_analysis_overdue_count',
+                                        params: {'count': ov.overdueCount},
+                                      ),
+                                      style: textStyles.captionSans.copyWith(
+                                        color: colors.accentAmber,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ],
-                        ],
+                        ),
                       ),
                     ],
                   ),
@@ -194,26 +217,36 @@ extension _TasksAnalysisBuilders on _TasksViewMixin {
 
           Row(
             children: [
-              Icon(TablerIcons.git_branch, color: colors.brand, size: 16),
+              Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: colors.brand.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  TablerIcons.git_branch,
+                  color: colors.brand,
+                  size: LedgerIconSize.sm,
+                ),
+              ),
               const SizedBox(width: 8),
-              Text(
-                language.translate('tasks_analysis_critical_path_title'),
-                style: textStyles.captionSans.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
+              Expanded(
+                child: Text(
+                  language.translate('tasks_analysis_critical_path_title'),
+                  style: textStyles.bodySans.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           if (critical.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: colors.border),
-              ),
+            LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(16),
               child: Center(
                 child: Text(
                   language.translate('tasks_analysis_no_critical_path'),
@@ -246,13 +279,9 @@ extension _TasksAnalysisBuilders on _TasksViewMixin {
 
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8.0),
-                child: Container(
+                child: LedgerCard(
+                  borderRadius: 12,
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: colors.border),
-                  ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -288,6 +317,7 @@ extension _TasksAnalysisBuilders on _TasksViewMixin {
                           ],
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [

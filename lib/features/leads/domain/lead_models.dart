@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 
 const kPaykDemoUrl = 'https://payk-ecosystem.vercel.app/demo';
+const kAppLeadRef = 'loyalty-app';
 
 enum LeadStatus {
   incoming('new'),
@@ -227,6 +228,9 @@ class LeadRow {
   final bool wantsContact;
   final DateTime? wantsContactAt;
   final int repeats;
+  final String? showcaseTitle;
+
+  bool get isFromApp => ref == kAppLeadRef;
 
   const LeadRow({
     required this.id,
@@ -255,6 +259,7 @@ class LeadRow {
     this.wantsContact = false,
     this.wantsContactAt,
     this.repeats = 0,
+    this.showcaseTitle,
   });
 
   factory LeadRow.fromJson(Map<String, dynamic> json) {
@@ -285,6 +290,7 @@ class LeadRow {
       wantsContact: json['wants_contact'] == true,
       wantsContactAt: _asDate(json['wants_contact_at']),
       repeats: _asInt(json['repeats']) ?? 0,
+      showcaseTitle: _asString(json['showcase_title']),
     );
   }
 }
@@ -319,6 +325,7 @@ class LeadDetail extends LeadRow {
     super.wantsContact,
     super.wantsContactAt,
     super.repeats,
+    super.showcaseTitle,
     this.answers = const {},
   });
 
@@ -362,6 +369,7 @@ class LeadDetail extends LeadRow {
       wantsContact: row.wantsContact,
       wantsContactAt: row.wantsContactAt,
       repeats: row.repeats,
+      showcaseTitle: row.showcaseTitle,
       answers: answers,
     );
   }

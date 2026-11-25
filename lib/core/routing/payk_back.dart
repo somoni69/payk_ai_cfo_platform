@@ -1,9 +1,56 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/auth/bloc/auth_bloc.dart';
+import '../../features/auth/bloc/auth_state.dart';
+import '../../features/auth/domain/app_access.dart';
+import '../../features/permissions/cubit/permissions_cubit.dart';
+import '../../features/permissions/domain/my_permissions.dart';
+
+/// Возвращает домашний маршрут текущего пользователя («Панель» `/dashboard`,
+/// либо доступную замену по роли / `/network` для владельца в корне сети).
+String? resolveHomeFallback(BuildContext context) {
+  AuthState auth;
+  try {
+    auth = context.read<AuthBloc>().state;
+  } catch (_) {
+    return '/dashboard';
+  }
+  if (auth is! AuthAuthenticated) return null;
+  if (auth.role == UserRole.owner && auth.storeId == null) {
+    return '/network';
+  }
+
+  MyPermissions? effective;
+  var permissionsUnavailable = false;
+  try {
+    final perms = context.read<PermissionsCubit>();
+    effective = perms.state.data;
+    permissionsUnavailable = effective == null && perms.state.error != null;
+  } catch (_) {
+    // Fallback to static role matrix when PermissionsCubit is not in tree.
+  }
+
+  if (AppAccess.canOpenEffective(
+    auth.role,
+    '/dashboard',
+    effective: effective,
+    permissionsUnavailable: permissionsUnavailable,
+  )) {
+    return '/dashboard';
+  }
+  return AppAccess.deniedTarget(
+    auth.role,
+    effective,
+    permissionsUnavailable: permissionsUnavailable,
+  );
+}
+
 /// Назад по стеку. Если экрана под текущим нет, уходим на [fallback],
-/// а не закрываем приложение. Без [fallback] с корня стека приложение закрывается.
+/// а не закрываем приложение. Без [fallback] с корня стека приложение закрывается
+/// (без выхода из аккаунта).
 void paykBack(BuildContext context, {String? fallback}) {
   final router = GoRouter.of(context);
   if (router.canPop()) {
@@ -68,6 +115,20 @@ class _PaykBackScopeState extends State<PaykBackScope> {
       onPopInvokedWithResult: (didPop, _) => _onPop(didPop),
       child: widget.child,
     );
+  }
+}
+
+/// Обёртка для корневых модульных маршрутов: при наличии стека работает
+/// стандартный pop, а при прямом открытии (например, из пуша) «Назад» сначала
+/// возвращает на «Панель», а не закрывает приложение.
+class PaykHomeBackScope extends StatelessWidget {
+  const PaykHomeBackScope({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return PaykBackScope(fallback: resolveHomeFallback(context), child: child);
   }
 }
 

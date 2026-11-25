@@ -1,3 +1,8 @@
+import 'loyalty_extra_models.dart';
+import 'loyalty_sizes.dart';
+
+export 'loyalty_extra_models.dart';
+
 int _level(dynamic value) {
   final level = jsonInt(value);
   if (level < 1) return 1;
@@ -18,6 +23,16 @@ int jsonInt(dynamic value) {
 
 Map<String, dynamic> jsonMap(dynamic value) =>
     value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
+
+String? _pickSize(Map<String, dynamic> json, String key) {
+  final nested = json['sizes'] is Map ? jsonMap(json['sizes']) : null;
+  final val = nested != null && nested.containsKey(key)
+      ? nested[key]
+      : json[key];
+  if (val == null) return null;
+  final s = '$val'.trim();
+  return s.isEmpty ? null : s;
+}
 
 class LoyaltyProgram {
   const LoyaltyProgram({
@@ -50,6 +65,7 @@ class LoyaltyTerminal {
     required this.isActive,
     required this.coinEnabled,
     this.onecRegister,
+    this.posRegisterId,
   });
 
   final int id;
@@ -58,6 +74,7 @@ class LoyaltyTerminal {
   final bool isActive;
   final bool coinEnabled;
   final String? onecRegister;
+  final int? posRegisterId;
 
   factory LoyaltyTerminal.fromJson(Map<String, dynamic> json) {
     return LoyaltyTerminal(
@@ -67,6 +84,9 @@ class LoyaltyTerminal {
       isActive: json['is_active'] != false,
       coinEnabled: json['coin_enabled'] == true,
       onecRegister: json['onec_register']?.toString(),
+      posRegisterId: json['pos_register_id'] == null
+          ? null
+          : jsonInt(json['pos_register_id']),
     );
   }
 }
@@ -78,21 +98,51 @@ class LoyaltyProgramState {
     required this.terminals,
     required this.members,
     required this.appLink,
+    this.configVersionId,
+    this.defaults = const {},
+    this.versions = const [],
+    this.welcomeDoneAt,
+    this.welcomePending = 0,
   });
 
   final LoyaltyProgram? program;
   final Map<String, dynamic> config;
+  final int? configVersionId;
+  final Map<String, dynamic> defaults;
+  final List<LoyaltyConfigVersion> versions;
   final List<LoyaltyTerminal> terminals;
   final int members;
   final String? appLink;
+  final String? welcomeDoneAt;
+  final int welcomePending;
+
+  int get codeDigits {
+    final n = jsonInt(config['code_digits']);
+    return n >= 4 ? n : kDefaultPaykCodeDigits;
+  }
 
   factory LoyaltyProgramState.fromJson(Map<String, dynamic> json) {
     final rawTerminals = json['terminals'];
+    final rawVersions = json['versions'];
+    final welcome = json['welcome'] is Map ? jsonMap(json['welcome']) : null;
     return LoyaltyProgramState(
       program: json['program'] is Map
           ? LoyaltyProgram.fromJson(jsonMap(json['program']))
           : null,
       config: jsonMap(json['config']),
+      configVersionId: json['config_version_id'] == null
+          ? null
+          : jsonInt(json['config_version_id']),
+      defaults: jsonMap(json['defaults']),
+      versions: rawVersions is List
+          ? [
+              for (final item in rawVersions)
+                if (item is Map)
+                  LoyaltyConfigVersion.fromJson(
+                    Map<String, dynamic>.from(item),
+                  ),
+            ]
+          : const [],
       terminals: rawTerminals is List
           ? [
               for (final item in rawTerminals)
@@ -102,6 +152,8 @@ class LoyaltyProgramState {
           : const [],
       members: jsonInt(json['members']),
       appLink: json['app_link']?.toString(),
+      welcomeDoneAt: welcome?['done_at']?.toString(),
+      welcomePending: welcome == null ? 0 : jsonInt(welcome['pending']),
     );
   }
 }
@@ -121,11 +173,19 @@ class LoyaltyMember {
     required this.isRegular,
     required this.wholesaleFlag,
     required this.messages,
+    this.clientId,
+    this.spendSm = 0,
+    this.spendCl = 0,
     this.birthDate,
     this.country,
+    this.shoeSize,
+    this.pantsSize,
+    this.topSize,
+    this.sizesUpdatedAt,
   });
 
   final int id;
+  final int? clientId;
   final String firstName;
   final String lastName;
   final String phone;
@@ -133,6 +193,8 @@ class LoyaltyMember {
   final double balance;
   final double debt;
   final double spendMonth;
+  final double spendSm;
+  final double spendCl;
   final bool isStaff;
   final String? segment;
   final bool isRegular;
@@ -140,12 +202,49 @@ class LoyaltyMember {
   final bool messages;
   final String? birthDate;
   final String? country;
+  final String? shoeSize;
+  final String? pantsSize;
+  final String? topSize;
+  final String? sizesUpdatedAt;
 
   String get name => '$firstName $lastName'.trim();
+
+  LoyaltyMember copyWithSizes({
+    String? shoeSize,
+    String? pantsSize,
+    String? topSize,
+    String? sizesUpdatedAt,
+  }) {
+    return LoyaltyMember(
+      id: id,
+      clientId: clientId,
+      firstName: firstName,
+      lastName: lastName,
+      phone: phone,
+      status: status,
+      balance: balance,
+      debt: debt,
+      spendMonth: spendMonth,
+      spendSm: spendSm,
+      spendCl: spendCl,
+      isStaff: isStaff,
+      segment: segment,
+      isRegular: isRegular,
+      wholesaleFlag: wholesaleFlag,
+      messages: messages,
+      birthDate: birthDate,
+      country: country,
+      shoeSize: shoeSize,
+      pantsSize: pantsSize,
+      topSize: topSize,
+      sizesUpdatedAt: sizesUpdatedAt ?? this.sizesUpdatedAt,
+    );
+  }
 
   factory LoyaltyMember.fromJson(Map<String, dynamic> json) {
     return LoyaltyMember(
       id: jsonInt(json['id']),
+      clientId: json['client_id'] == null ? null : jsonInt(json['client_id']),
       firstName: '${json['first_name'] ?? ''}',
       lastName: '${json['last_name'] ?? ''}',
       phone: '${json['phone'] ?? ''}',
@@ -153,6 +252,8 @@ class LoyaltyMember {
       balance: jsonNum(json['balance']),
       debt: jsonNum(json['debt']),
       spendMonth: jsonNum(json['spend_month']),
+      spendSm: jsonNum(json['spend_sm']),
+      spendCl: jsonNum(json['spend_cl']),
       isStaff: json['is_staff'] == true,
       segment: json['segment']?.toString(),
       isRegular: json['is_regular'] == true,
@@ -160,6 +261,10 @@ class LoyaltyMember {
       messages: json['messages'] == true,
       birthDate: json['birth_date']?.toString(),
       country: json['country']?.toString(),
+      shoeSize: _pickSize(json, 'shoe_size'),
+      pantsSize: _pickSize(json, 'pants_size'),
+      topSize: _pickSize(json, 'top_size'),
+      sizesUpdatedAt: _pickSize(json, 'sizes_updated_at'),
     );
   }
 }
@@ -204,8 +309,13 @@ class LoyaltyBillBrief {
     required this.ts,
     required this.earn,
     required this.burn,
+    this.id = 0,
+    this.round = 0,
+    this.coupon = 0,
+    this.itemsStatus,
   });
 
+  final int id;
   final String extId;
   final double amount;
   final String mode;
@@ -214,9 +324,13 @@ class LoyaltyBillBrief {
   final String ts;
   final double earn;
   final double burn;
+  final double round;
+  final double coupon;
+  final String? itemsStatus;
 
   factory LoyaltyBillBrief.fromJson(Map<String, dynamic> json) {
     return LoyaltyBillBrief(
+      id: jsonInt(json['id']),
       extId: '${json['ext_id'] ?? ''}',
       amount: jsonNum(json['amount']),
       mode: '${json['mode'] ?? 'earn'}',
@@ -225,23 +339,103 @@ class LoyaltyBillBrief {
       ts: '${json['ts'] ?? ''}',
       earn: jsonNum(json['earn']),
       burn: jsonNum(json['burn']),
+      round: jsonNum(json['round']),
+      coupon: jsonNum(json['coupon']),
+      itemsStatus: json['items_status']?.toString(),
     );
   }
 }
 
 class LoyaltyMemberCard {
-  const LoyaltyMemberCard({required this.member, required this.bills});
+  const LoyaltyMemberCard({
+    required this.member,
+    required this.bills,
+    this.email,
+    this.birthYear,
+    this.dobBonusAt,
+    this.welcome,
+    this.coupons = const [],
+    this.referralCode = '',
+    this.telegram = false,
+    this.onHold = 0,
+    this.referrer,
+    this.invitees = const [],
+    this.referralTotal = 0,
+    this.ledger = const [],
+    this.messageLog = const [],
+  });
 
   final LoyaltyMember member;
   final List<LoyaltyBillBrief> bills;
+  final String? email;
+  final int? birthYear;
+  final String? dobBonusAt;
+  final LoyaltyWelcomeGift? welcome;
+  final List<LoyaltyMemberCoupon> coupons;
+  final String referralCode;
+  final bool telegram;
+  final double onHold;
+  final LoyaltyReferrer? referrer;
+  final List<LoyaltyInvitee> invitees;
+  final double referralTotal;
+  final List<LoyaltyLedgerEntry> ledger;
+  final List<LoyaltyMessageRow> messageLog;
 
   factory LoyaltyMemberCard.fromJson(Map<String, dynamic> json) {
-    final raw = json['bills'];
+    final rawBills = json['bills'];
+    final rawCoupons = json['coupons'];
+    final rawInvitees = json['invitees'];
+    final rawLedger = json['ledger'];
+    final rawMsg = json['message_log'];
+    final card = jsonMap(json['card']);
     return LoyaltyMemberCard(
       member: LoyaltyMember.fromJson(json),
-      bills: raw is List
+      email: json['email']?.toString(),
+      birthYear: json['birth_year'] == null
+          ? null
+          : jsonInt(json['birth_year']),
+      dobBonusAt: json['dob_bonus_at']?.toString(),
+      welcome: json['welcome'] is Map
+          ? LoyaltyWelcomeGift.fromJson(jsonMap(json['welcome']))
+          : null,
+      coupons: rawCoupons is List
           ? [
-              for (final item in raw)
+              for (final item in rawCoupons)
+                if (item is Map)
+                  LoyaltyMemberCoupon.fromJson(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
+      referralCode: '${json['referral_code'] ?? ''}',
+      telegram: json['telegram'] == true,
+      onHold: jsonNum(card['on_hold']),
+      referrer: json['referrer'] is Map
+          ? LoyaltyReferrer.fromJson(jsonMap(json['referrer']))
+          : null,
+      invitees: rawInvitees is List
+          ? [
+              for (final item in rawInvitees)
+                if (item is Map)
+                  LoyaltyInvitee.fromJson(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
+      referralTotal: jsonNum(json['referral_total']),
+      ledger: rawLedger is List
+          ? [
+              for (final item in rawLedger)
+                if (item is Map)
+                  LoyaltyLedgerEntry.fromJson(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
+      messageLog: rawMsg is List
+          ? [
+              for (final item in rawMsg)
+                if (item is Map)
+                  LoyaltyMessageRow.fromJson(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
+      bills: rawBills is List
+          ? [
+              for (final item in rawBills)
                 if (item is Map)
                   LoyaltyBillBrief.fromJson(Map<String, dynamic>.from(item)),
             ]
@@ -256,12 +450,14 @@ class LoyaltyCoupon {
     required this.amount,
     required this.offer,
     required this.usable,
+    this.minBill = 0,
   });
 
   final bool applied;
   final double amount;
   final double offer;
   final bool usable;
+  final double minBill;
 
   factory LoyaltyCoupon.fromJson(Map<String, dynamic>? json) {
     if (json == null) {
@@ -277,6 +473,7 @@ class LoyaltyCoupon {
       amount: jsonNum(json['amount']),
       offer: jsonNum(json['offer']),
       usable: json['usable'] == true,
+      minBill: jsonNum(json['min_bill']),
     );
   }
 }
@@ -298,44 +495,89 @@ class LoyaltyPreview {
     required this.coinSuggested,
     required this.expiresAt,
     required this.why,
+    this.billExtId,
+    this.amountBeforeCoupon,
+    this.toPay,
+    this.roundBurn,
+    this.roundCash,
+    this.roundSuggested = false,
+    this.coin10Available = false,
+    this.source,
+    this.identifiedUntil,
+    this.serverNow,
   });
 
   final int id;
   final String state;
   final String format;
+  final String? billExtId;
   final double? amount;
+  final double? amountBeforeCoupon;
   final String? mode;
   final double earn;
   final double burn;
   final double cashToPay;
+  final double? toPay;
   final double payk;
   final double coin;
   final bool clientConfirmed;
   final LoyaltyCoupon coupon;
   final bool coinSuggested;
+  final bool coin10Available;
+  final double? roundBurn;
+  final double? roundCash;
+  final bool roundSuggested;
+  final String? source;
   final String? expiresAt;
+  final String? identifiedUntil;
+  final String? serverNow;
   final String? why;
 
   bool get priced => state == 'pending' && amount != null;
+  bool get isOpen => state == 'draft' || state == 'pending';
+  bool get canSuggestRound =>
+      roundBurn != null &&
+      roundCash != null &&
+      source != 'sms' &&
+      source != 'late';
 
   factory LoyaltyPreview.fromJson(Map<String, dynamic> json) {
+    final burn = jsonNum(json['v'] ?? json['burn_amount']);
+    final coin = jsonNum(json['r']);
+    final payk = json['b'] != null ? jsonNum(json['b']) : burn + coin;
     return LoyaltyPreview(
       id: jsonInt(json['id']),
       state: '${json['state'] ?? 'draft'}',
       format: '${json['format'] ?? ''}',
+      billExtId: json['bill_ext_id']?.toString(),
       amount: json['amount'] == null ? null : jsonNum(json['amount']),
+      amountBeforeCoupon: json['amount_before_coupon'] == null
+          ? null
+          : jsonNum(json['amount_before_coupon']),
       mode: json['mode']?.toString(),
       earn: jsonNum(json['x']),
-      burn: jsonNum(json['v'] ?? json['burn_amount']),
+      burn: burn,
       cashToPay: jsonNum(json['cash_to_pay'] ?? json['to_pay']),
-      payk: jsonNum(json['b']),
-      coin: jsonNum(json['r']),
+      toPay: json['to_pay'] == null ? null : jsonNum(json['to_pay']),
+      payk: payk,
+      coin: coin,
       clientConfirmed: json['client_confirmed'] == true,
       coupon: LoyaltyCoupon.fromJson(
         json['coupon'] is Map ? jsonMap(json['coupon']) : null,
       ),
       coinSuggested: json['coin_suggested'] == true,
+      coin10Available: json['coin10_available'] == true,
+      roundBurn: json['round_burn'] == null
+          ? null
+          : jsonNum(json['round_burn']),
+      roundCash: json['round_cash'] == null
+          ? null
+          : jsonNum(json['round_cash']),
+      roundSuggested: json['round_suggested'] == true,
+      source: json['source']?.toString(),
       expiresAt: json['expires_at']?.toString(),
+      identifiedUntil: json['identified_until']?.toString(),
+      serverNow: json['server_now']?.toString(),
       why: json['why']?.toString(),
     );
   }
@@ -401,6 +643,7 @@ class LoyaltyBirthday {
     required this.segment,
     required this.couponState,
     required this.couponAmount,
+    this.favGroups = const [],
   });
 
   final int memberId;
@@ -412,9 +655,11 @@ class LoyaltyBirthday {
   final String? segment;
   final String couponState;
   final double couponAmount;
+  final List<String> favGroups;
 
   factory LoyaltyBirthday.fromJson(Map<String, dynamic> json) {
     final coupon = jsonMap(json['coupon']);
+    final favs = json['fav_groups'];
     return LoyaltyBirthday(
       memberId: jsonInt(json['member_id']),
       name: '${json['name'] ?? ''}',
@@ -425,6 +670,7 @@ class LoyaltyBirthday {
       segment: json['segment']?.toString(),
       couponState: '${coupon['state'] ?? 'none'}',
       couponAmount: jsonNum(coupon['amount']),
+      favGroups: favs is List ? [for (final f in favs) '$f'] : const [],
     );
   }
 }
@@ -472,6 +718,8 @@ class LoyaltyMessageSummary {
     required this.smsUsed,
     required this.smsLimit,
     required this.subscribed,
+    this.pending = 0,
+    this.lastRuns = const {},
   });
 
   final int fcm;
@@ -479,21 +727,29 @@ class LoyaltyMessageSummary {
   final int sms;
   final int app;
   final int failed;
+  final int pending;
   final int smsUsed;
   final int smsLimit;
   final int subscribed;
+  final Map<String, String> lastRuns;
 
   factory LoyaltyMessageSummary.fromJson(Map<String, dynamic> json) {
     final counts = jsonMap(json['counts']);
+    final runs = jsonMap(json['last_runs']);
     return LoyaltyMessageSummary(
       fcm: jsonInt(counts['fcm']),
       telegram: jsonInt(counts['telegram']),
       sms: jsonInt(counts['sms']),
       app: jsonInt(counts['app']),
       failed: jsonInt(counts['failed']),
+      pending: jsonInt(counts['pending']),
       smsUsed: jsonInt(json['sms_used']),
       smsLimit: jsonInt(json['sms_limit']),
       subscribed: jsonInt(json['subscribed']),
+      lastRuns: {
+        for (final e in runs.entries)
+          if (e.value != null) e.key: '${e.value}',
+      },
     );
   }
 }
@@ -513,6 +769,11 @@ class LoyaltyDashboard {
     required this.segments,
     required this.couponUsed,
     required this.dobBonus,
+    this.welcomeBonusAmount = 0,
+    this.welcomeBonusCount = 0,
+    this.onHold = 0,
+    this.costPct,
+    this.costThreshold = 0,
   });
 
   final int membersTotal;
@@ -523,6 +784,7 @@ class LoyaltyDashboard {
   final double accrued;
   final double burned;
   final double balance;
+  final double onHold;
   final double debt;
   final Map<String, int> byStatus;
 
@@ -530,6 +792,10 @@ class LoyaltyDashboard {
   final Map<String, int> segments;
   final double couponUsed;
   final double dobBonus;
+  final double welcomeBonusAmount;
+  final int welcomeBonusCount;
+  final double? costPct;
+  final double costThreshold;
 
   factory LoyaltyDashboard.fromJson(Map<String, dynamic> json) {
     final members = jsonMap(json['members']);
@@ -539,6 +805,8 @@ class LoyaltyDashboard {
     final gifts = jsonMap(json['gifts']);
     final coupons = jsonMap(gifts['coupons']);
     final dob = jsonMap(gifts['dob_bonus']);
+    final welcome = jsonMap(gifts['welcome_bonus']);
+    final cost = jsonMap(json['cost']);
     final segments = jsonMap(json['segments']);
     final window = jsonMap(segments['30']);
     final matrix = jsonMap(window['matrix']);
@@ -559,11 +827,16 @@ class LoyaltyDashboard {
       accrued: jsonNum(cashback['accrued']),
       burned: jsonNum(cashback['burned']),
       balance: jsonNum(liability['balance']),
+      onHold: jsonNum(liability['on_hold']),
       debt: jsonNum(liability['debt']),
       byStatus: byStatus,
       segments: cells,
       couponUsed: jsonNum(coupons['used_amount']),
       dobBonus: jsonNum(dob['amount']),
+      welcomeBonusAmount: jsonNum(welcome['amount']),
+      welcomeBonusCount: jsonInt(welcome['count']),
+      costPct: cost['pct'] == null ? null : jsonNum(cost['pct']),
+      costThreshold: jsonNum(cost['threshold']),
     );
   }
 }
@@ -624,6 +897,8 @@ class MemberQuery {
     this.regular,
     this.format,
     this.wholesale,
+    this.purchase,
+    this.noVisitDays,
     this.page = 1,
   });
 
@@ -634,6 +909,8 @@ class MemberQuery {
   final bool? regular;
   final String? format;
   final String? wholesale;
+  final PurchaseCond? purchase;
+  final int? noVisitDays;
   final int page;
 
   Map<String, String> filters({bool withWindow = true}) {
@@ -650,6 +927,35 @@ class MemberQuery {
     if (wholesale != null && wholesale!.isNotEmpty) {
       out['wholesale'] = wholesale!;
     }
+    if (purchase != null) {
+      out['p_target'] = purchase!.target;
+      out['p_ref'] = purchase!.ref;
+      out['p_cond'] = purchase!.cond;
+      out['p_window'] = '${purchase!.window}';
+      if (purchase!.fmt != null && purchase!.fmt!.isNotEmpty) {
+        out['p_fmt'] = purchase!.fmt!;
+      }
+      if (purchase!.notFmt != null && purchase!.notFmt!.isNotEmpty) {
+        out['p_not_fmt'] = purchase!.notFmt!;
+      }
+    }
+    if (noVisitDays != null && noVisitDays! > 0) {
+      out['no_visit_days'] = '$noVisitDays';
+    }
     return out;
+  }
+
+  /// Тело отбора для рассылки: плоские фильтры + вложенный `purchase` и `no_visit_days`.
+  Map<String, dynamic> broadcastFilters() {
+    final flat = <String, dynamic>{};
+    for (final entry in filters(withWindow: false).entries) {
+      if (entry.key.startsWith('p_') || entry.key == 'no_visit_days') continue;
+      flat[entry.key] = entry.value;
+    }
+    if (purchase != null) flat['purchase'] = purchase!.toBody();
+    if (noVisitDays != null && noVisitDays! > 0) {
+      flat['no_visit_days'] = noVisitDays;
+    }
+    return flat;
   }
 }

@@ -45,6 +45,75 @@ class ApiPosDocumentsRepository implements PosDocumentsRepository {
   };
 
   @override
+  Future<PosLoyaltyLink> posLoyalty(int registerId) {
+    return _call(() async {
+      final response = await _dio.get<dynamic>(
+        '/cash/pos/loyalty',
+        queryParameters: {'register_id': registerId},
+      );
+      return PosLoyaltyLink.fromJson(_asMap(response.data));
+    }, fallback: ErrorKeys.loadFailed);
+  }
+
+  @override
+  Future<PosLoyaltyCart> pricePosLoyaltyCart({
+    required int previewId,
+    required int registerId,
+    required List<PosSaleLine> lines,
+    double? receiptDiscountPercent,
+    required String pay,
+    double? cardAmount,
+  }) {
+    return _call(() async {
+      final response = await _dio.put<dynamic>(
+        '/loyalty/pos/previews/$previewId/cart',
+        data: {
+          'register_id': registerId,
+          'lines': [for (final line in lines) line.toJson()],
+          if (receiptDiscountPercent != null && receiptDiscountPercent > 0)
+            'receipt_discount': {'percent': moneyApi(receiptDiscountPercent)},
+          'pay': pay,
+          if (pay == 'mixed' && cardAmount != null)
+            'card_amount': moneyApi(cardAmount),
+        },
+      );
+      return PosLoyaltyCart.fromJson(_asMap(response.data));
+    }, fallback: ErrorKeys.saveFailed);
+  }
+
+  @override
+  Future<PosLookupResult> lookupPosLoyalty({
+    required int terminalId,
+    required String code,
+  }) {
+    return _call(() async {
+      final response = await _dio.post<dynamic>(
+        '/loyalty/pos/lookup',
+        data: {'terminal_id': terminalId, 'code': code.trim()},
+      );
+      return PosLookupResult.fromJson(_asMap(response.data));
+    }, fallback: ErrorKeys.loadFailed);
+  }
+
+  @override
+  Future<ReturnQuote> quoteReturn({
+    required int receiptId,
+    required int registerId,
+    required List<ReturnLineInput> lines,
+  }) {
+    return _call(() async {
+      final response = await _dio.post<dynamic>(
+        '/cash/receipts/$receiptId/return/quote',
+        data: {
+          'register_id': registerId,
+          'lines': [for (final line in lines) line.toJson()],
+        },
+      );
+      return ReturnQuote.fromJson(_asMap(response.data));
+    }, fallback: ErrorKeys.loadFailed);
+  }
+
+  @override
   Future<PosReceipt> sell({
     required int registerId,
     required List<PosSaleLine> lines,
@@ -55,6 +124,7 @@ class ApiPosDocumentsRepository implements PosDocumentsRepository {
     double? receiptDiscountPercent,
     int? heldId,
     String? pin,
+    PosLoyaltyInput? loyalty,
     required String requestId,
   }) {
     return _call(() async {
@@ -67,6 +137,7 @@ class ApiPosDocumentsRepository implements PosDocumentsRepository {
             'receipt_discount': {'percent': moneyApi(receiptDiscountPercent)},
           if (heldId != null) 'held_id': heldId,
           'expected_total': moneyApi(expectedTotal),
+          if (loyalty != null) 'loyalty': loyalty.toJson(),
           ..._pay(
             paymentMethod: paymentMethod,
             cashAmount: cashAmount,
@@ -119,6 +190,9 @@ class ApiPosDocumentsRepository implements PosDocumentsRepository {
     String? writeoffReason,
     String? comment,
     String? pin,
+    double? expectedTotal,
+    double? expectedPayk,
+    double? expectedPaykKept,
     required String requestId,
   }) {
     return _call(() async {
@@ -130,6 +204,10 @@ class ApiPosDocumentsRepository implements PosDocumentsRepository {
           if (writeoffReason != null) 'writeoff_reason': writeoffReason,
           if (comment != null && comment.trim().isNotEmpty)
             'comment': comment.trim(),
+          if (expectedTotal != null) 'expected_total': moneyApi(expectedTotal),
+          if (expectedPayk != null) 'expected_payk': moneyApi(expectedPayk),
+          if (expectedPaykKept != null)
+            'expected_payk_kept': moneyApi(expectedPaykKept),
           ..._pay(paymentMethod: paymentMethod, pin: pin, requestId: requestId),
         },
       );
@@ -147,6 +225,9 @@ class ApiPosDocumentsRepository implements PosDocumentsRepository {
     String? writeoffReason,
     String? comment,
     String? pin,
+    double? expectedTotal,
+    double? expectedPayk,
+    double? expectedPaykKept,
     required String requestId,
   }) {
     return _call(() async {
@@ -159,6 +240,10 @@ class ApiPosDocumentsRepository implements PosDocumentsRepository {
           if (writeoffReason != null) 'writeoff_reason': writeoffReason,
           if (comment != null && comment.trim().isNotEmpty)
             'comment': comment.trim(),
+          if (expectedTotal != null) 'expected_total': moneyApi(expectedTotal),
+          if (expectedPayk != null) 'expected_payk': moneyApi(expectedPayk),
+          if (expectedPaykKept != null)
+            'expected_payk_kept': moneyApi(expectedPaykKept),
           ..._pay(paymentMethod: paymentMethod, pin: pin, requestId: requestId),
         },
       );

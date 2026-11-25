@@ -206,7 +206,7 @@ class _InboxScreenState extends State<InboxScreen> {
                         Icon(
                           TablerIcons.alert_triangle,
                           color: colors.accentRed,
-                          size: 36,
+                          size: 40,
                         ),
                         const SizedBox(height: 12),
                         Text(
@@ -232,7 +232,7 @@ class _InboxScreenState extends State<InboxScreen> {
                         Icon(
                           TablerIcons.bell_off,
                           color: colors.textTooltip,
-                          size: 36,
+                          size: 40,
                         ),
                         const SizedBox(height: 12),
                         Text(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
 import '../../core/theme/ledger_layout.dart';
 import '../../core/theme/theme_extensions.dart';
@@ -39,6 +40,7 @@ class LedgerHero extends StatelessWidget {
     this.captionColor,
     this.trailing,
     this.footer,
+    this.onTap,
   });
 
   final String label;
@@ -47,6 +49,7 @@ class LedgerHero extends StatelessWidget {
   final Color? captionColor;
   final Widget? trailing;
   final Widget? footer;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +58,7 @@ class LedgerHero extends StatelessWidget {
 
     return LedgerCard(
       style: LedgerCardStyle.outlined,
+      onTap: onTap,
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -148,7 +152,19 @@ class LedgerMetricTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 20, color: iconColor),
+            Row(
+              children: [
+                Icon(icon, size: 20, color: iconColor),
+                if (onTap != null) ...[
+                  const Spacer(),
+                  Icon(
+                    TablerIcons.chevron_right,
+                    size: 16,
+                    color: colors.textTooltip,
+                  ),
+                ],
+              ],
+            ),
             const SizedBox(height: 12),
             Text(
               label,
@@ -263,7 +279,19 @@ class LedgerReportTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 20, color: colors.brand),
+          Row(
+            children: [
+              Icon(icon, size: 20, color: colors.brand),
+              if (onTap != null) ...[
+                const Spacer(),
+                Icon(
+                  TablerIcons.chevron_right,
+                  size: 16,
+                  color: colors.textTooltip,
+                ),
+              ],
+            ],
+          ),
           const SizedBox(height: 12),
           FittedBox(
             fit: BoxFit.scaleDown,

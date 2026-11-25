@@ -315,7 +315,7 @@ class _HrViewState extends State<HrView> with HrExtraTabsMixin {
                           children: [
                             Icon(
                               TablerIcons.alert_circle,
-                              size: 48,
+                              size: 40,
                               color: colors.accentRed,
                             ),
                             const SizedBox(height: 16),
@@ -535,7 +535,7 @@ class _HrViewState extends State<HrView> with HrExtraTabsMixin {
                         children: [
                           Icon(
                             TablerIcons.chart_pie,
-                            size: 13,
+                            size: 14,
                             color: colors.brand,
                           ),
                           const SizedBox(width: 4),
@@ -1054,7 +1054,7 @@ class _HrViewState extends State<HrView> with HrExtraTabsMixin {
                   color: colors.brand.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 19, color: colors.brand),
+                child: Icon(icon, size: 20, color: colors.brand),
               ),
               const SizedBox(height: 10),
               Text(

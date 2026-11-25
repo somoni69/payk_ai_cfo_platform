@@ -173,7 +173,7 @@ class _UsersViewState extends State<UsersView> {
                         children: [
                           Icon(
                             TablerIcons.users,
-                            size: 13,
+                            size: 14,
                             color: colors.brand,
                           ),
                           const SizedBox(width: 4),
@@ -555,7 +555,7 @@ class _UsersViewState extends State<UsersView> {
                   color: colors.brand.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 19, color: colors.brand),
+                child: Icon(icon, size: 20, color: colors.brand),
               ),
               const SizedBox(height: 10),
               Text(
@@ -844,7 +844,7 @@ class _UsersSectionScreenState extends State<UsersSectionScreen> {
                                               children: [
                                                 Icon(
                                                   TablerIcons.mail,
-                                                  size: 13,
+                                                  size: 14,
                                                   color: colors.textTooltip,
                                                 ),
                                                 const SizedBox(width: 4),
@@ -865,7 +865,7 @@ class _UsersSectionScreenState extends State<UsersSectionScreen> {
                                               children: [
                                                 Icon(
                                                   TablerIcons.phone,
-                                                  size: 13,
+                                                  size: 14,
                                                   color: colors.textTooltip,
                                                 ),
                                                 const SizedBox(width: 4),

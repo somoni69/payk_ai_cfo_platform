@@ -201,7 +201,7 @@ class _AuditViewState extends State<AuditView> {
                             totalAlerts == 0
                                 ? TablerIcons.shield_check
                                 : TablerIcons.alert_triangle,
-                            size: 13,
+                            size: 14,
                             color: totalAlerts == 0
                                 ? colors.accentGreen
                                 : colors.accentAmber,
@@ -623,7 +623,7 @@ class _AuditViewState extends State<AuditView> {
                   color: colors.brand.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 19, color: colors.brand),
+                child: Icon(icon, size: 20, color: colors.brand),
               ),
               const SizedBox(height: 10),
               Text(
@@ -825,7 +825,7 @@ class AuditSectionScreen extends StatelessWidget {
                         children: [
                           Icon(
                             TablerIcons.user,
-                            size: 13,
+                            size: 14,
                             color: colors.textTooltip,
                           ),
                           const SizedBox(width: 4),

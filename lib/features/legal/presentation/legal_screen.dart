@@ -233,7 +233,7 @@ class _LegalScreenState extends State<LegalScreen> {
                         children: [
                           Icon(
                             TablerIcons.scale,
-                            size: 13,
+                            size: 14,
                             color: colors.brand,
                           ),
                           const SizedBox(width: 4),
@@ -555,7 +555,7 @@ class _LegalScreenState extends State<LegalScreen> {
                   color: colors.brand.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 19, color: colors.brand),
+                child: Icon(icon, size: 20, color: colors.brand),
               ),
               const SizedBox(height: 10),
               Text(

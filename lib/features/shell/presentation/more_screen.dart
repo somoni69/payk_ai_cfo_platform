@@ -206,58 +206,55 @@ class _MoreScreenState extends State<MoreScreen> {
         authState is AuthAuthenticated &&
         authState.role == UserRole.owner &&
         authState.storeId == null;
-    return PaykBackScope(
-      nested: !widget.settingsOnly,
-      fallback: ownerAtRoot
-          ? '/network'
-          : (widget.settingsOnly ? '/more' : null),
-      child: Scaffold(
-        floatingActionButtonLocation: widget.settingsOnly || ownerAtRoot
-            ? FloatingActionButtonLocation.endFloat
-            : kLedgerShellFabLocation,
-        floatingActionButton: const LedgerAiFloatingButton(),
-        body: RefreshIndicator(
-          onRefresh: _handleRefresh,
-          child: CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              SliverAppBar(
-                pinned: true,
-                backgroundColor: colors.surface,
-                surfaceTintColor: Colors.transparent,
-                elevation: 0,
-                automaticallyImplyLeading: false,
-                leading: widget.settingsOnly || ownerAtRoot
-                    ? IconButton(
-                        tooltip: MaterialLocalizations.of(
-                          context,
-                        ).backButtonTooltip,
-                        onPressed: () => paykBack(
-                          context,
-                          fallback: ownerAtRoot ? '/network' : '/more',
-                        ),
-                        icon: const BackButtonIcon(),
-                      )
-                    : null,
-                title: Text(
-                  context.translate(
-                    widget.settingsOnly ? 'settings_title' : 'more_title',
-                  ),
-                  style: textStyles.h2Sans.copyWith(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w600,
-                    color: colors.textPrimary,
-                  ),
+    final scaffold = Scaffold(
+      floatingActionButtonLocation: widget.settingsOnly || ownerAtRoot
+          ? FloatingActionButtonLocation.endFloat
+          : kLedgerShellFabLocation,
+      floatingActionButton: const LedgerAiFloatingButton(),
+      body: RefreshIndicator(
+        onRefresh: _handleRefresh,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: [
+            SliverAppBar(
+              pinned: true,
+              backgroundColor: colors.surface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              automaticallyImplyLeading: false,
+              leading: widget.settingsOnly || ownerAtRoot
+                  ? IconButton(
+                      tooltip: MaterialLocalizations.of(
+                        context,
+                      ).backButtonTooltip,
+                      onPressed: () => paykBack(
+                        context,
+                        fallback: ownerAtRoot
+                            ? '/network'
+                            : resolveHomeFallback(context),
+                      ),
+                      icon: const BackButtonIcon(),
+                    )
+                  : null,
+              title: Text(
+                context.translate(
+                  widget.settingsOnly ? 'settings_title' : 'more_title',
                 ),
-                bottom: PreferredSize(
-                  preferredSize: const Size.fromHeight(1),
-                  child: Container(height: 1, color: colors.border),
+                style: textStyles.h2Sans.copyWith(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w600,
+                  color: colors.textPrimary,
                 ),
               ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
-                sliver: SliverList(
-                  delegate: SliverChildListDelegate([
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(1),
+                child: Container(height: 1, color: colors.border),
+              ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
                     // Профиль пользователя
                     _buildProfileCard(),
                     const SizedBox(height: 16),
@@ -349,7 +346,16 @@ class _MoreScreenState extends State<MoreScreen> {
             ],
           ),
         ),
-      ),
+      );
+    // Внутри нижней панели жест «Назад» обрабатывает ShellScreen
+    // (сперва возвращает на «Панель», затем закрывает приложение).
+    if (!widget.settingsOnly && !ownerAtRoot) {
+      return scaffold;
+    }
+    return PaykBackScope(
+      nested: !widget.settingsOnly,
+      fallback: ownerAtRoot ? '/network' : resolveHomeFallback(context),
+      child: scaffold,
     );
   }
 

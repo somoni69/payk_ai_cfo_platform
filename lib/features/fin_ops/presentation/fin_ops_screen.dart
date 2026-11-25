@@ -116,7 +116,7 @@ class _FinOpsViewState extends State<FinOpsView> {
                   children: [
                     Icon(
                       TablerIcons.alert_circle,
-                      size: 48,
+                      size: 40,
                       color: colors.accentRed,
                     ),
                     const SizedBox(height: 16),
@@ -216,7 +216,7 @@ class _FinOpsViewState extends State<FinOpsView> {
                         children: [
                           Icon(
                             TablerIcons.building_bank,
-                            size: 13,
+                            size: 14,
                             color: colors.brand,
                           ),
                           const SizedBox(width: 4),
@@ -596,7 +596,7 @@ class _FinOpsViewState extends State<FinOpsView> {
                         child: Icon(
                           TablerIcons.building_bank,
                           color: colors.brand,
-                          size: 19,
+                          size: 20,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -704,7 +704,7 @@ class _FinOpsViewState extends State<FinOpsView> {
                   color: colors.brand.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 19, color: colors.brand),
+                child: Icon(icon, size: 20, color: colors.brand),
               ),
               const SizedBox(height: 10),
               Text(

@@ -1,85 +1,5 @@
 part of 'tasks_screen.dart';
 
-/// Меню смены статуса задачи.
-///
-/// Закрывает ExpansionTile **до** обновления списка, чтобы раскрытое меню
-/// не «перепрыгивало» на соседнюю карточку при удалении задачи из вкладки.
-class _TaskStatusMenu extends StatefulWidget {
-  final Task task;
-
-  const _TaskStatusMenu({required this.task});
-
-  @override
-  State<_TaskStatusMenu> createState() => _TaskStatusMenuState();
-}
-
-class _TaskStatusMenuState extends State<_TaskStatusMenu> {
-  final ExpansibleController _controller = ExpansibleController();
-
-  void _onStatusSelected(TaskStatus status) {
-    // Сворачиваем меню до эмита в Bloc — карточка может сразу исчезнуть из списка.
-    if (_controller.isExpanded) {
-      _controller.collapse();
-    }
-
-    if (status == widget.task.status) return;
-
-    context.read<TasksBloc>().add(
-      UpdateTaskStatusRequested(taskId: widget.task.id, status: status),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.colors;
-    final textStyles = context.textStyles;
-    final language = context.watch<LanguageCubit>();
-    final task = widget.task;
-
-    return SizedBox(
-      width: 140,
-      child: ExpansibleWidget(
-        // Ключ по ID задачи, а не по статусу — иначе все карточки вкладки
-        // делят один и тот же ключ и Flutter путает их State.
-        key: ValueKey('status-menu-${task.id}'),
-        controller: _controller,
-        cardPadding: EdgeInsets.zero,
-        tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(TablerIcons.flag, size: 14, color: colors.brand),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                language.translate(task.status.localizationKey),
-                style: textStyles.captionSans,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
-        children: TaskStatus.values.map((status) {
-          final isCurrent = task.status == status;
-          return ListTile(
-            dense: true,
-            visualDensity: VisualDensity.compact,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-            title: Text(
-              language.translate(status.localizationKey),
-              style: textStyles.captionSans.copyWith(
-                fontWeight: isCurrent ? FontWeight.w500 : FontWeight.w400,
-                color: isCurrent ? colors.brand : colors.textPrimary,
-              ),
-            ),
-            onTap: () => _onStatusSelected(status),
-          );
-        }).toList(),
-      ),
-    );
-  }
-}
-
 class AnimatedCheckbox extends StatefulWidget {
   final bool value;
   final bool isPending;
@@ -215,7 +135,7 @@ class _AnimatedCheckboxState extends State<AnimatedCheckbox>
                           child: widget.value
                               ? Icon(
                                   TablerIcons.check,
-                                  size: 18,
+                                  size: LedgerIconSize.md,
                                   color: colors.accentGreen,
                                 )
                               : const SizedBox.shrink(),
@@ -322,57 +242,6 @@ String _weekdayLocalizationKey(int weekday) {
   return keys[weekday - 1];
 }
 
-/// Builds a tab lazily on first activation, then keeps it mounted (offstage)
-/// so NestedScrollView/tab transitions do not tear down InheritedWidgets mid-frame.
-class _LazyTaskTab extends StatefulWidget {
-  final bool isActive;
-  final WidgetBuilder builder;
-
-  const _LazyTaskTab({required this.isActive, required this.builder});
-
-  @override
-  State<_LazyTaskTab> createState() => _LazyTaskTabState();
-}
-
-class _LazyTaskTabState extends State<_LazyTaskTab>
-    with AutomaticKeepAliveClientMixin {
-  bool _hasBeenActive = false;
-
-  @override
-  bool get wantKeepAlive => _hasBeenActive;
-
-  @override
-  void didUpdateWidget(covariant _LazyTaskTab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !_hasBeenActive) {
-      _hasBeenActive = true;
-      updateKeepAlive();
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _hasBeenActive = widget.isActive;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    if (!_hasBeenActive && !widget.isActive) {
-      return const SizedBox.expand();
-    }
-    _hasBeenActive = true;
-    return TickerMode(
-      enabled: widget.isActive,
-      child: Offstage(
-        offstage: !widget.isActive,
-        child: widget.builder(context),
-      ),
-    );
-  }
-}
-
 class _GanttTaskTab extends StatelessWidget {
   static const int _maxTimelineColumns = 90;
   static const double _dayColumnWidth = 44;
@@ -399,6 +268,7 @@ class _GanttTaskTab extends StatelessWidget {
           return RefreshIndicator(
             onRefresh: onRefresh,
             child: ListView(
+              primary: false,
               key: const PageStorageKey<String>('tasks-gantt-empty'),
               physics: const AlwaysScrollableScrollPhysics(),
               children: [
@@ -457,9 +327,15 @@ class _GanttTaskTab extends StatelessWidget {
             child: RefreshIndicator(
               onRefresh: onRefresh,
               child: ListView.builder(
+                primary: false,
                 key: const PageStorageKey<String>('tasks-gantt-vertical'),
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  16 + kLiquidNavClearance,
+                ),
                 itemCount: tasks.length + 3,
                 itemBuilder: (context, index) {
                   if (index == 0) {

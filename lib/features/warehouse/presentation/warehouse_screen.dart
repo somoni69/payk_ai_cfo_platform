@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,6 +14,7 @@ import '../../../core/localization/locale_number_format.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/localization/locale_date_time_format.dart';
 import '../../../core/theme/ledger_buttons.dart';
+import '../../../core/theme/ledger_layout.dart';
 import '../../../core/theme/theme_extensions.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/models/ui_feedback.dart';
@@ -26,10 +28,13 @@ import '../../../features/warehouse/domain/warehouse_models.dart';
 import '../../../features/warehouse/domain/warehouse_repository.dart';
 import '../../../presentation/widgets/expansible_widget.dart';
 import '../../../presentation/widgets/ledger_barcode_scanner.dart';
+import '../../../presentation/widgets/ledger_card.dart';
 import '../../../presentation/widgets/ledger_scan_capture.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
 import '../../../presentation/widgets/ledger_fab.dart';
+import '../../../presentation/widgets/ledger_segmented_control.dart';
 import '../../../presentation/widgets/ledger_shimmer.dart';
+import '../../../presentation/widgets/ledger_spotlight.dart';
 import '../../assistant/presentation/ledger_ai_assistant.dart';
 
 class WarehouseScreen extends StatefulWidget {
@@ -58,6 +63,8 @@ class _WarehouseScreenState extends State<WarehouseScreen> {
 }
 
 enum WarehouseSection { products, movements, batches, analysis }
+
+enum _WarehouseHomeTab { overview, products, movements, batches }
 
 String _warehouseSectionTitle(
   LanguageCubit language,
@@ -97,6 +104,30 @@ Future<void> _refreshWarehouse(BuildContext context) {
   return bloc.stream.firstWhere((state) => state is! WarehouseLoading);
 }
 
+Future<void> _shareWarehousePdfBytes(
+  BuildContext context,
+  LanguageCubit language,
+  List<int> bytes,
+) async {
+  try {
+    final tempDir = await getTemporaryDirectory();
+    final file = File(
+      '${tempDir.path}/warehouse_labels_${DateTime.now().millisecondsSinceEpoch}.pdf',
+    );
+    await file.writeAsBytes(bytes);
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path, mimeType: 'application/pdf')],
+      ),
+    );
+  } catch (e) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(language.resolveMessage(userFacingError(e)))),
+    );
+  }
+}
+
 class WarehouseView extends StatefulWidget {
   const WarehouseView({super.key});
 
@@ -106,6 +137,37 @@ class WarehouseView extends StatefulWidget {
 
 class _WarehouseViewState extends State<WarehouseView> {
   var _visibleLoadScheduled = false;
+  _WarehouseHomeTab _activeTab = _WarehouseHomeTab.overview;
+  final Set<_WarehouseHomeTab> _visitedTabs = {_WarehouseHomeTab.overview};
+  var _productsLowStockOnly = false;
+  var _productsFilterVersion = 0;
+
+  void _selectTab(_WarehouseHomeTab tab, {bool? lowStockOnly}) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _activeTab = tab;
+      _visitedTabs.add(tab);
+      if (lowStockOnly != null) {
+        _productsLowStockOnly = lowStockOnly;
+        _productsFilterVersion++;
+      }
+    });
+  }
+
+  String? _currentStoreName(BuildContext context) {
+    try {
+      return context.select<AuthBloc, String?>((bloc) {
+        final auth = bloc.state;
+        if (auth is AuthAuthenticated) {
+          final name = auth.storeName?.trim();
+          return (name != null && name.isNotEmpty) ? name : null;
+        }
+        return null;
+      });
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -116,7 +178,7 @@ class _WarehouseViewState extends State<WarehouseView> {
       if (!mounted) return;
       final bloc = context.read<WarehouseBloc>();
       if (bloc.state is! WarehouseLoaded) {
-        bloc.add(LoadWarehouseData());
+        bloc.add(const LoadWarehouseData());
       }
     });
   }
@@ -126,29 +188,222 @@ class _WarehouseViewState extends State<WarehouseView> {
     final colors = context.colors;
     final textStyles = context.textStyles;
     final localeCubit = context.watch<LanguageCubit>();
+    final storeName = _currentStoreName(context);
     final authState = context.watch<AuthBloc>().state;
     final canManage =
         authState is AuthAuthenticated &&
         authState.role.canManage(AppCapability.warehouse);
 
-    return Scaffold(
-      floatingActionButtonLocation: kLedgerShellFabLocation,
-      floatingActionButton: const LedgerAiFloatingButton(),
-      appBar: AppBar(
-        title: Text(
-          localeCubit.translate('warehouse_title'),
-          style: textStyles.h2Sans.copyWith(
-            fontSize: 19,
-            fontWeight: FontWeight.w600,
-            color: colors.textPrimary,
-          ),
-        ),
-        backgroundColor: colors.surface,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        actions: canManage
-            ? [
+    return BlocConsumer<WarehouseBloc, WarehouseState>(
+      listenWhen: (previous, current) {
+        if (current is! WarehouseLoaded) return false;
+        final prevLoaded = previous is WarehouseLoaded ? previous : null;
+        final hasPdf =
+            current.pdfBytes != null &&
+            current.pdfBytes!.isNotEmpty &&
+            current.pdfBytes != prevLoaded?.pdfBytes;
+        final hasMessage =
+            (current.errorMessage != null &&
+                current.errorMessage != prevLoaded?.errorMessage) ||
+            (current.feedback != null &&
+                current.feedback != prevLoaded?.feedback) ||
+            (current.successMessage != null &&
+                current.successMessage != prevLoaded?.successMessage);
+        return hasPdf || hasMessage;
+      },
+      listener: (context, state) {
+        if (state is! WarehouseLoaded) return;
+        if (state.pdfBytes != null && state.pdfBytes!.isNotEmpty) {
+          _shareWarehousePdfBytes(context, localeCubit, state.pdfBytes!);
+        }
+        if (state.errorMessage != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                localeCubit.translateMessage(state.errorMessage!),
+              ),
+              backgroundColor: colors.accentRed,
+            ),
+          );
+        } else if (state.feedback != null) {
+          final fb = state.feedback!;
+          final text = switch (fb) {
+            WarehouseActionFeedback(:final translationKey, :final count) =>
+              localeCubit.translate(
+                translationKey,
+                params: {'count': '$count'},
+              ),
+            LocalizedFeedback(:final translationKey, :final params) =>
+              localeCubit.translate(translationKey, params: params),
+            ShiftClosedFeedback(
+              :final diffFormatted,
+              :final expectedFormatted,
+            ) =>
+              localeCubit.translate(
+                'cash_shift_closed_diff',
+                params: {
+                  'diff': diffFormatted,
+                  'expected': expectedFormatted,
+                },
+              ),
+          };
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(text),
+              backgroundColor: colors.accentGreen,
+            ),
+          );
+        } else if (state.successMessage != null) {
+          final raw = state.successMessage!;
+          final parts = raw.split('|');
+          final text = parts.length == 2
+              ? localeCubit.translate(parts[0], params: {'count': parts[1]})
+              : localeCubit.translateMessage(raw);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(text),
+              backgroundColor: colors.accentGreen,
+            ),
+          );
+        }
+      },
+      buildWhen: (previous, current) {
+        if (previous is WarehouseLoaded && current is WarehouseLoaded) {
+          return previous.products != current.products ||
+              previous.movements != current.movements ||
+              previous.batches != current.batches ||
+              previous.batchesExpiringOnly != current.batchesExpiringOnly ||
+              previous.stockAnalysis != current.stockAnalysis ||
+              previous.isAnalysisLoading != current.isAnalysisLoading ||
+              previous.analysisError != current.analysisError ||
+              previous.summary != current.summary;
+        }
+        return previous.runtimeType != current.runtimeType ||
+            previous != current;
+      },
+      builder: (context, state) {
+        if (state is WarehouseError) {
+          return Scaffold(
+            backgroundColor: colors.background,
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      TablerIcons.alert_circle,
+                      size: LedgerIconSize.empty,
+                      color: colors.accentRed,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      localeCubit.translateMessage(state.message),
+                      style: textStyles.bodySans,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () => context.read<WarehouseBloc>().add(
+                        const LoadWarehouseData(),
+                      ),
+                      child: Text(localeCubit.translate('common_retry')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        final loadedState = state is WarehouseLoaded ? state : null;
+
+        return Scaffold(
+          backgroundColor: colors.background,
+          floatingActionButtonLocation: kLedgerShellFabLocation,
+          floatingActionButton: const LedgerAiFloatingButton(),
+          appBar: AppBar(
+            backgroundColor: colors.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            automaticallyImplyLeading: false,
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  localeCubit.translate('warehouse_title'),
+                  style: textStyles.h1Sans.copyWith(
+                    fontSize: context.fontSize(19),
+                    fontWeight: FontWeight.w600,
+                    height: 1.15,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                ),
+                if (storeName != null)
+                  Text(
+                    storeName,
+                    style: textStyles.smallSans.copyWith(
+                      color: colors.textSecondary,
+                      height: 1.15,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                  ),
+              ],
+            ),
+            actions: [
+              if (_activeTab == _WarehouseHomeTab.products &&
+                  loadedState != null) ...[
+                IconButton(
+                  tooltip: localeCubit.translate('warehouse_print_labels_btn'),
+                  onPressed: () => _showPrintLabelsBottomSheet(
+                    context,
+                    loadedState.products,
+                  ),
+                  icon: Icon(
+                    TablerIcons.printer,
+                    size: LedgerIconSize.lg,
+                    color: colors.brand,
+                  ),
+                ),
+                if (canManage)
+                  PopupMenuButton<String>(
+                    icon: Icon(
+                      TablerIcons.dots_vertical,
+                      size: LedgerIconSize.lg,
+                      color: colors.textPrimary,
+                    ),
+                    onSelected: (val) {
+                      if (val == 'generate_missing_barcodes') {
+                        context.read<WarehouseBloc>().add(
+                          const AssignMissingBarcodesRequested(),
+                        );
+                      }
+                    },
+                    itemBuilder: (ctx) => [
+                      PopupMenuItem(
+                        value: 'generate_missing_barcodes',
+                        child: Row(
+                          children: [
+                            const Icon(
+                              TablerIcons.barcode,
+                              size: LedgerIconSize.sm,
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              localeCubit.translate(
+                                'warehouse_generate_missing_barcodes_btn',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+              ] else if (canManage) ...[
                 IconButton(
                   tooltip: localeCubit.translate(
                     'warehouse_expiry_check_tooltip',
@@ -161,126 +416,95 @@ class _WarehouseViewState extends State<WarehouseView> {
                   icon: Icon(
                     TablerIcons.alert_triangle,
                     color: colors.accentAmber,
-                    size: 20,
+                    size: LedgerIconSize.lg,
                   ),
                 ),
-              ]
-            : null,
-      ),
-      body: BlocListener<WarehouseBloc, WarehouseState>(
-        listener: (context, state) {
-          if (state is WarehouseLoaded) {
-            if (state.errorMessage != null) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    localeCubit.translateMessage(state.errorMessage!),
-                  ),
-                  backgroundColor: colors.accentRed,
-                ),
-              );
-            } else if (state.feedback != null) {
-              final fb = state.feedback!;
-              final text = switch (fb) {
-                WarehouseActionFeedback(:final translationKey, :final count) =>
-                  localeCubit.translate(
-                    translationKey,
-                    params: {'count': '$count'},
-                  ),
-                LocalizedFeedback(:final translationKey, :final params) =>
-                  localeCubit.translate(translationKey, params: params),
-                ShiftClosedFeedback(
-                  :final diffFormatted,
-                  :final expectedFormatted,
-                ) =>
-                  localeCubit.translate(
-                    'cash_shift_closed_diff',
-                    params: {
-                      'diff': diffFormatted,
-                      'expected': expectedFormatted,
-                    },
-                  ),
-              };
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(text),
-                  backgroundColor: colors.accentGreen,
-                ),
-              );
-            } else if (state.successMessage != null) {
-              final raw = state.successMessage!;
-              final parts = raw.split('|');
-              final text = parts.length == 2
-                  ? localeCubit.translate(parts[0], params: {'count': parts[1]})
-                  : localeCubit.translateMessage(raw);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(text),
-                  backgroundColor: colors.accentGreen,
-                ),
-              );
-            }
-          }
-        },
-        child: BlocBuilder<WarehouseBloc, WarehouseState>(
-          buildWhen: (previous, current) {
-            if (previous is WarehouseLoaded && current is WarehouseLoaded) {
-              return previous.products != current.products ||
-                  previous.movements != current.movements ||
-                  previous.batches != current.batches ||
-                  previous.batchesExpiringOnly != current.batchesExpiringOnly ||
-                  previous.stockAnalysis != current.stockAnalysis ||
-                  previous.isAnalysisLoading != current.isAnalysisLoading ||
-                  previous.analysisError != current.analysisError ||
-                  previous.summary != current.summary;
-            }
-            return previous.runtimeType != current.runtimeType ||
-                previous != current;
-          },
-          builder: (context, state) {
-            if (state is WarehouseLoading) {
-              return const WarehouseOverviewShimmer();
-            }
-
-            if (state is WarehouseError) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24.0),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        TablerIcons.alert_circle,
-                        size: 48,
-                        color: colors.accentRed,
+              ],
+              const SizedBox(width: 4),
+            ],
+            bottom: PreferredSize(
+              preferredSize: Size.fromHeight(loadedState == null ? 1 : 49),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (loadedState != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: LedgerSegmentedControl<_WarehouseHomeTab>(
+                        height: 38,
+                        selectedValue: _activeTab,
+                        onValueChanged: (tab) => _selectTab(tab),
+                        segments: [
+                          LedgerSegmentItem(
+                            value: _WarehouseHomeTab.overview,
+                            label: localeCubit.translate(
+                              'warehouse_tab_overview',
+                            ),
+                          ),
+                          LedgerSegmentItem(
+                            value: _WarehouseHomeTab.products,
+                            label: localeCubit.translate(
+                              'warehouse_tab_products',
+                            ),
+                          ),
+                          LedgerSegmentItem(
+                            value: _WarehouseHomeTab.movements,
+                            label: localeCubit.translate(
+                              'warehouse_tab_movements',
+                            ),
+                          ),
+                          LedgerSegmentItem(
+                            value: _WarehouseHomeTab.batches,
+                            label: localeCubit.translate(
+                              'warehouse_tab_batches',
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 16),
-                      Text(
-                        localeCubit.translateMessage(state.message),
-                        style: textStyles.bodySans,
-                        textAlign: TextAlign.center,
-                      ),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: () => context.read<WarehouseBloc>().add(
-                          LoadWarehouseData(),
-                        ),
-                        child: Text(localeCubit.translate('common_retry')),
-                      ),
-                    ],
-                  ),
+                    ),
+                  Container(height: 1, color: colors.border),
+                ],
+              ),
+            ),
+          ),
+          body: loadedState == null
+              ? const WarehouseOverviewShimmer()
+              : IndexedStack(
+                  index: _activeTab.index,
+                  children: [
+                    _buildOverviewHome(
+                      context,
+                      loadedState,
+                      canManage: canManage,
+                    ),
+                    _visitedTabs.contains(_WarehouseHomeTab.products)
+                        ? _WarehouseProductsTab(
+                            state: loadedState,
+                            embedded: true,
+                            canManage: canManage,
+                            initialLowStockOnly: _productsLowStockOnly,
+                            filterVersion: _productsFilterVersion,
+                          )
+                        : const SizedBox.shrink(),
+                    _visitedTabs.contains(_WarehouseHomeTab.movements)
+                        ? _WarehouseMovementsTab(
+                            state: loadedState,
+                            embedded: true,
+                            canManage: canManage,
+                          )
+                        : const SizedBox.shrink(),
+                    _visitedTabs.contains(_WarehouseHomeTab.batches)
+                        ? _buildBatchesTab(
+                            context,
+                            loadedState,
+                            canManage: canManage,
+                            embedded: true,
+                          )
+                        : const SizedBox.shrink(),
+                  ],
                 ),
-              );
-            }
-
-            if (state is WarehouseLoaded) {
-              return _buildOverviewHome(context, state, canManage: canManage);
-            }
-
-            return const SizedBox();
-          },
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -291,14 +515,116 @@ class _WarehouseViewState extends State<WarehouseView> {
   }) {
     final colors = context.colors;
     final textStyles = context.textStyles;
-    final localeCubit = context.read<LanguageCubit>();
+    final localeCubit = context.watch<LanguageCubit>();
     final oCcy = localizedDecimalFormat(context);
 
+    final totalProducts = state.summary.productsCount > 0
+        ? state.summary.productsCount
+        : state.products.length;
+    final totalValue = state.summary.totalStockValue;
+    final outOfStockCount = state.products
+        .where((p) => p.stockQty <= 0)
+        .length;
+    final lowStockCount = state.products.where((p) {
+      if (p.stockQty <= 0) return false;
+      return p.minStock != null ? p.stockQty <= p.minStock! : p.stockQty <= 5;
+    }).length;
+    final riskyProductsCount = outOfStockCount + lowStockCount;
+    final expiringBatchesCount = state.batches
+        .where((b) => b.isExpired || b.isUrgent)
+        .length;
+
+    final heroCaption = expiringBatchesCount > 0
+        ? localeCubit.translate(
+            'warehouse_hero_expiring_caption',
+            params: {'count': '$expiringBatchesCount'},
+          )
+        : outOfStockCount > 0
+        ? localeCubit.translate(
+            'warehouse_hero_zero_caption',
+            params: {'count': '$outOfStockCount'},
+          )
+        : localeCubit.translate(
+            'warehouse_count_positions',
+            params: {'count': totalProducts},
+          );
+
     final recentMovements = state.movements.take(5).toList();
+
+    final quickActions = <(IconData, String, VoidCallback)>[
+      (
+        TablerIcons.box,
+        localeCubit.translate('warehouse_tab_products'),
+        () => _selectTab(_WarehouseHomeTab.products, lowStockOnly: false),
+      ),
+      (
+        TablerIcons.arrows_exchange,
+        localeCubit.translate('warehouse_tab_movements'),
+        () => _selectTab(_WarehouseHomeTab.movements),
+      ),
+      (
+        TablerIcons.layers_linked,
+        localeCubit.translate('warehouse_tab_batches'),
+        () => _selectTab(_WarehouseHomeTab.batches),
+      ),
+      (
+        TablerIcons.chart_pie,
+        localeCubit.translate('warehouse_tab_analysis'),
+        () => _openWarehouseSection(context, WarehouseSection.analysis),
+      ),
+      (
+        TablerIcons.printer,
+        localeCubit.translate('warehouse_print_labels_short'),
+        () => _showPrintLabelsBottomSheet(context, state.products),
+      ),
+      if (canManage)
+        (
+          TablerIcons.plus,
+          localeCubit.translate('warehouse_add_batch_btn'),
+          () => _showAddBatchDialog(context),
+        ),
+    ];
+
+    final sections = <(IconData, String, String, VoidCallback)>[
+      (
+        TablerIcons.box,
+        localeCubit.translate('warehouse_tab_products'),
+        localeCubit.translate(
+          'warehouse_count_positions',
+          params: {'count': state.products.length},
+        ),
+        () => _selectTab(_WarehouseHomeTab.products, lowStockOnly: false),
+      ),
+      (
+        TablerIcons.arrows_exchange,
+        localeCubit.translate('warehouse_tab_movements'),
+        localeCubit.translate(
+          'warehouse_count_operations',
+          params: {'count': state.movements.length},
+        ),
+        () => _selectTab(_WarehouseHomeTab.movements),
+      ),
+      (
+        TablerIcons.layers_linked,
+        localeCubit.translate('warehouse_tab_batches'),
+        localeCubit.translate(
+          'warehouse_count_batches',
+          params: {'count': state.batches.length},
+        ),
+        () => _selectTab(_WarehouseHomeTab.batches),
+      ),
+      (
+        TablerIcons.chart_pie,
+        localeCubit.translate('warehouse_tab_analysis'),
+        localeCubit.translate('warehouse_hub_analysis_sub'),
+        () => _openWarehouseSection(context, WarehouseSection.analysis),
+      ),
+    ];
 
     return RefreshIndicator(
       onRefresh: () => _refreshWarehouse(context),
       child: SingleChildScrollView(
+        primary: false,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(
           16,
@@ -309,50 +635,116 @@ class _WarehouseViewState extends State<WarehouseView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // 1. Hero Card: Total stock value
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: colors.border),
+            // 1. Unified Stock Value Hero (mirrors Панель, Касса, Задачи)
+            LedgerHero(
+              onTap: () => _selectTab(
+                _WarehouseHomeTab.products,
+                lowStockOnly: false,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              label: localeCubit.translate('warehouse_stats_value'),
+              value: localeCubit.translate(
+                'warehouse_amount_tjs',
+                params: {'amount': oCcy.format(totalValue)},
+              ),
+              caption: heroCaption,
+              captionColor: expiringBatchesCount > 0
+                  ? colors.accentAmber
+                  : outOfStockCount > 0
+                  ? colors.accentRed
+                  : colors.accentGreen,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    localeCubit.translate('warehouse_stats_value'),
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.textSecondary,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 13.5,
-                    ),
+                  LedgerIconBadge(
+                    icon: TablerIcons.box_seam,
+                    color: colors.brand,
+                    size: 40,
+                    iconSize: LedgerIconSize.nav,
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    localeCubit.translate(
-                      'warehouse_amount_tjs',
-                      params: {
-                        'amount': oCcy.format(state.summary.totalStockValue),
-                      },
-                    ),
-                    style: textStyles.h1Sans.copyWith(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w700,
-                      color: colors.textPrimary,
-                    ),
+                  Icon(
+                    TablerIcons.chevron_right,
+                    size: LedgerIconSize.sm,
+                    color: colors.textTooltip,
                   ),
-                  const SizedBox(height: 8),
+                ],
+              ),
+              footer: Column(
+                children: [
+                  Divider(height: 1, thickness: 1, color: colors.border),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
-                      Icon(TablerIcons.box_seam, size: 16, color: colors.brand),
-                      const SizedBox(width: 6),
-                      Text(
-                        '${localeCubit.translate('warehouse_stats_count')}: ${state.summary.productsCount}',
-                        style: textStyles.captionSans.copyWith(
-                          color: colors.textSecondary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _selectTab(
+                            _WarehouseHomeTab.products,
+                            lowStockOnly: false,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  localeCubit.translate(
+                                    'warehouse_stats_count',
+                                  ),
+                                  style: textStyles.smallSans.copyWith(
+                                    color: colors.textSecondary,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '$totalProducts',
+                                  style: textStyles.bodyMono.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.textPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 28,
+                        margin: const EdgeInsets.symmetric(horizontal: 12),
+                        color: colors.border,
+                      ),
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _selectTab(_WarehouseHomeTab.movements),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  localeCubit.translate(
+                                    'warehouse_tab_movements',
+                                  ),
+                                  style: textStyles.smallSans.copyWith(
+                                    color: colors.textSecondary,
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${state.movements.length}',
+                                  style: textStyles.bodyMono.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.brand,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ],
@@ -362,158 +754,285 @@ class _WarehouseViewState extends State<WarehouseView> {
             ),
             const SizedBox(height: 12),
 
-            // 2. Attention & Risk Alerts
-            _buildWarehouseAttention(context, state),
-            const SizedBox(height: 16),
-
-            // 3. Quick Action Buttons (if canManage)
+            // 3. Primary Actions Row (if canManage)
             if (canManage) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: () => _showAddProductDialog(context),
-                      icon: const Icon(TablerIcons.plus),
-                      label: Text(
-                        localeCubit.translate('warehouse_add_product_btn'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
+              LedgerPairRow(
+                gap: 10,
+                left: ElevatedButton.icon(
+                  onPressed: () => _showAddProductDialog(context),
+                  icon: const Icon(
+                    TablerIcons.plus,
+                    size: LedgerIconSize.md,
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _showAddMovementDialog(context),
-                      icon: const Icon(TablerIcons.arrow_left_right),
-                      label: Text(
-                        localeCubit.translate('warehouse_movement_btn'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
+                  label: Text(
+                    localeCubit.translate('warehouse_add_product_btn'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                ],
+                ),
+                right: OutlinedButton.icon(
+                  onPressed: () => _showAddMovementDialog(context),
+                  icon: Icon(
+                    TablerIcons.arrow_left_right,
+                    size: LedgerIconSize.md,
+                    color: colors.brand,
+                  ),
+                  label: Text(
+                    localeCubit.translate('warehouse_movement_btn'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
             ],
 
-            // 4. Section Grid Hub (2x2)
-            Row(
-              children: [
-                Expanded(
-                  child: _buildHubTile(
-                    context,
-                    icon: TablerIcons.box,
-                    title: localeCubit.translate('warehouse_tab_products'),
-                    subtitle: localeCubit.translate(
-                      'warehouse_count_positions',
-                      params: {'count': state.products.length},
-                    ),
-                    onTap: () => _openWarehouseSection(
-                      context,
-                      WarehouseSection.products,
-                    ),
-                  ),
+            // 4. Symmetric KPI Pair
+            LedgerPairRow(
+              gap: 12,
+              left: LedgerMetricTile(
+                icon: riskyProductsCount > 0
+                    ? TablerIcons.alert_triangle
+                    : TablerIcons.circle_check,
+                iconColor: outOfStockCount > 0
+                    ? colors.accentRed
+                    : riskyProductsCount > 0
+                    ? colors.accentAmber
+                    : colors.accentGreen,
+                label: localeCubit.translate('warehouse_kpi_low_stock'),
+                value: '$riskyProductsCount',
+                delta: outOfStockCount > 0
+                    ? localeCubit.translate(
+                        'warehouse_kpi_out_of_stock_delta',
+                        params: {'count': '$outOfStockCount'},
+                      )
+                    : localeCubit.translate('warehouse_kpi_all_in_stock'),
+                deltaColor: outOfStockCount > 0
+                    ? colors.accentRed
+                    : colors.accentGreen,
+                onTap: () => _selectTab(
+                  _WarehouseHomeTab.products,
+                  lowStockOnly: riskyProductsCount > 0,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildHubTile(
-                    context,
-                    icon: TablerIcons.arrows_exchange,
-                    title: localeCubit.translate('warehouse_tab_movements'),
-                    subtitle: localeCubit.translate(
-                      'warehouse_count_operations',
-                      params: {'count': state.movements.length},
-                    ),
-                    onTap: () => _openWarehouseSection(
-                      context,
-                      WarehouseSection.movements,
-                    ),
-                  ),
-                ),
-              ],
+              ),
+              right: LedgerMetricTile(
+                icon: TablerIcons.layers_linked,
+                iconColor: expiringBatchesCount > 0
+                    ? colors.accentAmber
+                    : colors.brand,
+                label: localeCubit.translate('warehouse_tab_batches'),
+                value: '${state.batches.length}',
+                delta: expiringBatchesCount > 0
+                    ? localeCubit.translate(
+                        'warehouse_kpi_expiring_delta',
+                        params: {'count': '$expiringBatchesCount'},
+                      )
+                    : localeCubit.translate('warehouse_kpi_batches_ok'),
+                deltaColor: expiringBatchesCount > 0
+                    ? colors.accentAmber
+                    : colors.accentGreen,
+                onTap: () => _selectTab(_WarehouseHomeTab.batches),
+              ),
             ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: _buildHubTile(
-                    context,
-                    icon: TablerIcons.layers_linked,
-                    title: localeCubit.translate('warehouse_tab_batches'),
-                    subtitle: localeCubit.translate(
-                      'warehouse_count_batches',
-                      params: {'count': state.batches.length},
+            const SizedBox(height: 16),
+
+            // 5. Quick Access Strip
+            Text(
+              localeCubit.translate('warehouse_quick_actions'),
+              style: textStyles.captionSans.copyWith(
+                color: colors.textSecondary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 40,
+              child: ListView.separated(
+                primary: false,
+                scrollDirection: Axis.horizontal,
+                itemCount: quickActions.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (context, index) {
+                  final action = quickActions[index];
+                  return Material(
+                    color: colors.surface,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      side: BorderSide(color: colors.border),
                     ),
-                    onTap: () => _openWarehouseSection(
-                      context,
-                      WarehouseSection.batches,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        action.$3();
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              action.$1,
+                              size: LedgerIconSize.sm,
+                              color: colors.brand,
+                            ),
+                            const SizedBox(width: 7),
+                            Text(
+                              action.$2,
+                              style: textStyles.captionSans.copyWith(
+                                color: colors.textPrimary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildHubTile(
-                    context,
-                    icon: TablerIcons.chart_pie,
-                    title: localeCubit.translate('warehouse_tab_analysis'),
-                    subtitle: localeCubit.translate(
-                      'warehouse_hub_analysis_sub',
-                    ),
-                    onTap: () => _openWarehouseSection(
-                      context,
-                      WarehouseSection.analysis,
-                    ),
-                  ),
-                ),
-              ],
+                  );
+                },
+              ),
             ),
             const SizedBox(height: 20),
 
-            // 5. Recent Movements Feed
+            // 6. Warehouse Sections Grid (symmetric 2x2 LedgerReportTile)
+            Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: colors.brand.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(
+                    TablerIcons.layout_grid,
+                    size: LedgerIconSize.md,
+                    color: colors.brand,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        localeCubit.translate('warehouse_sections_title'),
+                        style: textStyles.h2Sans.copyWith(
+                          fontSize: context.fontSize(16),
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        localeCubit.translate('warehouse_sections_subtitle'),
+                        style: textStyles.captionSans.copyWith(
+                          color: colors.textSecondary,
+                          fontSize: context.fontSize(11),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            for (var i = 0; i < sections.length; i += 2)
+              Padding(
+                padding: EdgeInsets.only(
+                  bottom: i + 2 < sections.length ? 10 : 0,
+                ),
+                child: LedgerPairRow(
+                  gap: 10,
+                  left: LedgerReportTile(
+                    icon: sections[i].$1,
+                    title: sections[i].$2,
+                    subtitle: sections[i].$3,
+                    onTap: sections[i].$4,
+                  ),
+                  right: i + 1 < sections.length
+                      ? LedgerReportTile(
+                          icon: sections[i + 1].$1,
+                          title: sections[i + 1].$2,
+                          subtitle: sections[i + 1].$3,
+                          onTap: sections[i + 1].$4,
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            const SizedBox(height: 20),
+
+            // 7. Recent Movements Feed
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  localeCubit.translate('warehouse_recent_movements'),
-                  style: textStyles.h2Sans.copyWith(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    localeCubit.translate('warehouse_recent_movements'),
+                    style: textStyles.bodySans.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                      color: colors.textPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                const SizedBox(width: 8),
                 TextButton(
-                  onPressed: () => _openWarehouseSection(
-                    context,
-                    WarehouseSection.movements,
-                  ),
-                  child: Text(
-                    localeCubit.translate('warehouse_all_movements'),
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.brand,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13,
+                  onPressed: () => _selectTab(_WarehouseHomeTab.movements),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
                     ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        localeCubit.translate('common_view_all'),
+                        style: textStyles.captionSans.copyWith(
+                          color: colors.brand,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        TablerIcons.arrow_right,
+                        size: LedgerIconSize.xs,
+                        color: colors.brand,
+                      ),
+                    ],
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             if (recentMovements.isEmpty)
-              Container(
-                padding: const EdgeInsets.all(20),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.border),
+              LedgerCard(
+                borderRadius: 12,
+                padding: const EdgeInsets.symmetric(
+                  vertical: 28,
+                  horizontal: 16,
                 ),
-                child: Text(
-                  localeCubit.translate('warehouse_empty_movements'),
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textSecondary,
-                    fontSize: 13,
-                  ),
+                child: Column(
+                  children: [
+                    Icon(
+                      TablerIcons.arrows_exchange,
+                      size: LedgerIconSize.empty,
+                      color: colors.textTooltip,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      localeCubit.translate('warehouse_empty_movements'),
+                      style: textStyles.captionSans.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
                 ),
               )
             else
@@ -530,67 +1049,6 @@ class _WarehouseViewState extends State<WarehouseView> {
   }
 }
 
-Widget _buildHubTile(
-  BuildContext context, {
-  required IconData icon,
-  required String title,
-  required String subtitle,
-  required VoidCallback onTap,
-}) {
-  final colors = context.colors;
-  final textStyles = context.textStyles;
-
-  return Material(
-    color: colors.surface,
-    borderRadius: BorderRadius.circular(12),
-    child: InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: colors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: colors.brand.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(icon, size: 19, color: colors.brand),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              title,
-              style: textStyles.bodySans.copyWith(
-                fontWeight: FontWeight.w600,
-                fontSize: 14.5,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: textStyles.captionSans.copyWith(
-                color: colors.textSecondary,
-                fontSize: 12.5,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
-}
-
 Widget _buildMovementItem(
   BuildContext context,
   WarehouseMovement m,
@@ -600,14 +1058,11 @@ Widget _buildMovementItem(
   final textStyles = context.textStyles;
   final localeCubit = context.read<LanguageCubit>();
   final isIncome = m.direction == 'income';
+  final tone = isIncome ? colors.accentGreen : colors.accentRed;
 
-  return Container(
+  return LedgerCard(
+    borderRadius: 12,
     padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: colors.surface,
-      borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: colors.border),
-    ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -644,13 +1099,14 @@ Widget _buildMovementItem(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
                   isIncome
                       ? TablerIcons.arrow_down_left
                       : TablerIcons.arrow_up_right,
-                  size: 16,
-                  color: isIncome ? colors.accentGreen : colors.accentRed,
+                  size: LedgerIconSize.sm,
+                  color: tone,
                 ),
                 const SizedBox(width: 4),
                 Text(
@@ -658,41 +1114,49 @@ Widget _buildMovementItem(
                       ? localeCubit.translate('warehouse_movement_income')
                       : localeCubit.translate('warehouse_movement_expense'),
                   style: textStyles.captionSans.copyWith(
-                    color: isIncome ? colors.accentGreen : colors.accentRed,
+                    color: tone,
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
                   ),
                 ),
               ],
             ),
-            Row(
-              children: [
-                Text(
-                  localeCubit.translate(
-                    'warehouse_movement_quantity',
-                    params: {
-                      'sign': isIncome ? '+' : '-',
-                      'quantity': formatLocalizedNumber(context, m.qty),
-                    },
-                  ),
-                  style: textStyles.bodyMono.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                    color: isIncome ? colors.accentGreen : colors.accentRed,
-                  ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      localeCubit.translate(
+                        'warehouse_movement_quantity',
+                        params: {
+                          'sign': isIncome ? '+' : '-',
+                          'quantity': formatLocalizedNumber(context, m.qty),
+                        },
+                      ),
+                      style: textStyles.bodyMono.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                        color: tone,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Text(
+                      localeCubit.translate(
+                        'warehouse_amount_tjs',
+                        params: {'amount': oCcy.format(m.amount)},
+                      ),
+                      style: textStyles.bodyMono.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Text(
-                  localeCubit.translate(
-                    'warehouse_amount_tjs',
-                    params: {'amount': oCcy.format(m.amount)},
-                  ),
-                  style: textStyles.bodyMono.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13.5,
-                  ),
-                ),
-              ],
+              ),
             ),
           ],
         ),
@@ -708,78 +1172,6 @@ Widget _buildMovementItem(
           ),
         ],
       ],
-    ),
-  );
-}
-
-Widget _buildWarehouseAttention(BuildContext context, WarehouseLoaded state) {
-  final language = context.read<LanguageCubit>();
-  final colors = context.colors;
-  final textStyles = context.textStyles;
-  final analysis = state.stockAnalysis;
-  if (analysis == null) {
-    return const SizedBox.shrink();
-  }
-  final low = analysis.lowStock.length;
-  final risk = analysis.expiringCount + analysis.expiredCount;
-  final hasRisk = low > 0 || risk > 0;
-  return Material(
-    color: colors.surface,
-    borderRadius: BorderRadius.circular(12),
-    child: InkWell(
-      onTap: () => _openWarehouseSection(context, WarehouseSection.analysis),
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: hasRisk ? colors.accentAmber : colors.border,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              hasRisk ? TablerIcons.alert_triangle : TablerIcons.circle_check,
-              color: hasRisk ? colors.accentAmber : colors.accentGreen,
-              size: 22,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    language.translate('warehouse_attention_title'),
-                    style: textStyles.bodySans.copyWith(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14.5,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    hasRisk
-                        ? language.translate(
-                            'warehouse_attention_risk',
-                            params: {'low': low, 'expiring': risk},
-                          )
-                        : language.translate('warehouse_attention_ok'),
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.textSecondary,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Icon(
-              TablerIcons.chevron_right,
-              size: 18,
-              color: colors.textTooltip,
-            ),
-          ],
-        ),
-      ),
     ),
   );
 }
@@ -805,6 +1197,7 @@ class WarehouseSectionScreen extends StatelessWidget {
         final loadedState = state is WarehouseLoaded ? state : null;
 
         return Scaffold(
+          backgroundColor: colors.background,
           appBar: AppBar(
             title: Text(
               _warehouseSectionTitle(language, section),
@@ -819,6 +1212,10 @@ class WarehouseSectionScreen extends StatelessWidget {
             surfaceTintColor: Colors.transparent,
             elevation: 0,
             scrolledUnderElevation: 0,
+            bottom: PreferredSize(
+              preferredSize: const Size.fromHeight(1),
+              child: Container(height: 1, color: colors.border),
+            ),
             actions: [
               if (section == WarehouseSection.products &&
                   loadedState != null) ...[
@@ -828,11 +1225,17 @@ class WarehouseSectionScreen extends StatelessWidget {
                     context,
                     loadedState.products,
                   ),
-                  icon: const Icon(TablerIcons.printer, size: 20),
+                  icon: const Icon(
+                    TablerIcons.printer,
+                    size: LedgerIconSize.lg,
+                  ),
                 ),
                 if (canManage)
                   PopupMenuButton<String>(
-                    icon: const Icon(TablerIcons.dots_vertical, size: 20),
+                    icon: const Icon(
+                      TablerIcons.dots_vertical,
+                      size: LedgerIconSize.lg,
+                    ),
                     onSelected: (val) {
                       if (val == 'generate_missing_barcodes') {
                         context.read<WarehouseBloc>().add(
@@ -845,7 +1248,10 @@ class WarehouseSectionScreen extends StatelessWidget {
                         value: 'generate_missing_barcodes',
                         child: Row(
                           children: [
-                            const Icon(TablerIcons.barcode, size: 16),
+                            const Icon(
+                              TablerIcons.barcode,
+                              size: LedgerIconSize.sm,
+                            ),
                             const SizedBox(width: 8),
                             Text(
                               language.translate(
@@ -866,7 +1272,10 @@ class WarehouseSectionScreen extends StatelessWidget {
                       const RunStockAnalysisRequested(),
                     );
                   },
-                  icon: const Icon(TablerIcons.refresh, size: 20),
+                  icon: const Icon(
+                    TablerIcons.refresh,
+                    size: LedgerIconSize.lg,
+                  ),
                 ),
             ],
           ),
@@ -963,9 +1372,19 @@ Widget _buildProductsTab(BuildContext context, WarehouseLoaded state) {
 }
 
 class _WarehouseProductsTab extends StatefulWidget {
-  const _WarehouseProductsTab({required this.state});
+  const _WarehouseProductsTab({
+    required this.state,
+    this.embedded = false,
+    this.canManage = false,
+    this.initialLowStockOnly = false,
+    this.filterVersion = 0,
+  });
 
   final WarehouseLoaded state;
+  final bool embedded;
+  final bool canManage;
+  final bool initialLowStockOnly;
+  final int filterVersion;
 
   @override
   State<_WarehouseProductsTab> createState() => _WarehouseProductsTabState();
@@ -977,10 +1396,12 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
   var _query = '';
   var _categories = <ProductCategory>[];
   var _categoryFilter = '';
+  late bool _lowStockOnly;
 
   @override
   void initState() {
     super.initState();
+    _lowStockOnly = widget.initialLowStockOnly;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadCategories();
     });
@@ -991,6 +1412,9 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.state.products != widget.state.products) {
       _loadCategories();
+    }
+    if (oldWidget.filterVersion != widget.filterVersion) {
+      _lowStockOnly = widget.initialLowStockOnly;
     }
   }
 
@@ -1032,6 +1456,24 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
     };
   }
 
+  bool _isLowOrOutOfStock(WarehouseProduct p) {
+    if (p.stockQty <= 0) return true;
+    return p.minStock != null ? p.stockQty <= p.minStock! : p.stockQty <= 5;
+  }
+
+  bool get _hasActiveFilters =>
+      _query.isNotEmpty || _categoryFilter.isNotEmpty || _lowStockOnly;
+
+  void _resetFilters() {
+    _searchDebounce?.cancel();
+    _search.clear();
+    setState(() {
+      _query = '';
+      _categoryFilter = '';
+      _lowStockOnly = false;
+    });
+  }
+
   List<WarehouseProduct> get _filtered {
     final q = _query;
     return widget.state.products.where((p) {
@@ -1040,7 +1482,8 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
           p.name.toLowerCase().contains(q) ||
           (p.sku?.toLowerCase().contains(q) ?? false) ||
           (p.barcode?.toLowerCase().contains(q) ?? false);
-      return matchesQuery && _matchesCategory(p);
+      final matchesLow = !_lowStockOnly || _isLowOrOutOfStock(p);
+      return matchesQuery && matchesLow && _matchesCategory(p);
     }).toList();
   }
 
@@ -1067,9 +1510,10 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
     final state = widget.state;
     final colors = context.colors;
     final textStyles = context.textStyles;
-    final localeCubit = context.read<LanguageCubit>();
+    final localeCubit = context.watch<LanguageCubit>();
     final oCcy = localizedDecimalFormat(context);
     final filtered = _filtered;
+    final lowCount = state.products.where(_isLowOrOutOfStock).length;
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -1077,16 +1521,17 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
         await _loadCategories();
       },
       child: ListView.separated(
+        primary: false,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(
           16,
-          16,
+          12,
           16,
           16 + kLiquidNavClearance,
         ),
         itemCount: filtered.isEmpty ? 3 : filtered.length + 2,
         separatorBuilder: (context, index) =>
-            SizedBox(height: index == 0 ? 16 : 12),
+            SizedBox(height: index == 0 ? 12 : 10),
         itemBuilder: (context, index) {
           if (index == 1) {
             final showCategoryFilter =
@@ -1121,22 +1566,72 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
                     hintText: localeCubit.translate('warehouse_search_hint'),
                     prefixIcon: Icon(
                       TablerIcons.search,
-                      size: 18,
+                      size: LedgerIconSize.md,
                       color: colors.textSecondary,
                     ),
-                    suffixIcon: IconButton(
-                      tooltip: localeCubit.translate('scan_barcode_title'),
-                      onPressed: () async {
-                        final code = await LedgerBarcodeScanner.open(context);
-                        if (code == null || !mounted) return;
-                        _searchDebounce?.cancel();
-                        setState(() {
-                          _search.text = code;
-                          _query = code.trim().toLowerCase();
-                        });
-                      },
-                      icon: Icon(TablerIcons.camera, color: colors.brand),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_search.text.isNotEmpty)
+                          IconButton(
+                            onPressed: () {
+                              _searchDebounce?.cancel();
+                              _search.clear();
+                              setState(() => _query = '');
+                            },
+                            icon: Icon(
+                              TablerIcons.x,
+                              size: LedgerIconSize.sm,
+                              color: colors.textSecondary,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        IconButton(
+                          tooltip: localeCubit.translate('scan_barcode_title'),
+                          onPressed: () async {
+                            final code = await LedgerBarcodeScanner.open(
+                              context,
+                            );
+                            if (code == null || !mounted) return;
+                            _searchDebounce?.cancel();
+                            setState(() {
+                              _search.text = code;
+                              _query = code.trim().toLowerCase();
+                            });
+                          },
+                          icon: Icon(
+                            TablerIcons.camera,
+                            size: LedgerIconSize.lg,
+                            color: colors.brand,
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  primary: false,
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _WarehouseFilterChip(
+                        label: localeCubit.translate('warehouse_filter_all'),
+                        count: state.products.length,
+                        selected: !_lowStockOnly,
+                        onTap: () => setState(() => _lowStockOnly = false),
+                      ),
+                      const SizedBox(width: 8),
+                      _WarehouseFilterChip(
+                        label: localeCubit.translate(
+                          'warehouse_filter_low_stock',
+                        ),
+                        count: lowCount,
+                        selected: _lowStockOnly,
+                        accentColor: colors.accentAmber,
+                        onTap: () => setState(() => _lowStockOnly = true),
+                      ),
+                    ],
                   ),
                 ),
                 if (showCategoryFilter) ...[
@@ -1173,102 +1668,143 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
             );
           }
           if (index == 0) {
-            return Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          localeCubit.translate('warehouse_stats_count'),
-                          style: textStyles.captionSans.copyWith(
-                            color: colors.textSecondary,
-                            fontSize: 13,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            '${state.summary.productsCount}',
-                            style: textStyles.h1Sans.copyWith(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 20,
+            return LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 2,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              localeCubit.translate('warehouse_stats_count'),
+                              style: textStyles.smallSans.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 3,
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          localeCubit.translate('warehouse_stats_value'),
-                          style: textStyles.captionSans.copyWith(
-                            color: colors.textSecondary,
-                            fontSize: 13,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            localeCubit.translate(
-                              'warehouse_amount_tjs',
-                              params: {
-                                'amount': oCcy.format(
-                                  state.summary.totalStockValue,
+                            const SizedBox(height: 2),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                '${state.summary.productsCount}',
+                                style: textStyles.h1Mono.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 18,
                                 ),
-                              },
+                              ),
                             ),
-                            style: textStyles.h1Sans.copyWith(
-                              color: colors.accentGreen,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 20,
-                            ),
-                          ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 30,
+                        margin: const EdgeInsets.symmetric(horizontal: 12),
+                        color: colors.border,
+                      ),
+                      Expanded(
+                        flex: 3,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              localeCubit.translate('warehouse_stats_value'),
+                              style: textStyles.smallSans.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                localeCubit.translate(
+                                  'warehouse_amount_tjs',
+                                  params: {
+                                    'amount': oCcy.format(
+                                      state.summary.totalStockValue,
+                                    ),
+                                  },
+                                ),
+                                style: textStyles.h1Mono.copyWith(
+                                  color: colors.accentGreen,
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 18,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
+                  if (widget.embedded && widget.canManage) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _showAddProductDialog(context),
+                        icon: const Icon(
+                          TablerIcons.plus,
+                          size: LedgerIconSize.md,
+                        ),
+                        label: Text(
+                          localeCubit.translate('warehouse_add_product_btn'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             );
           }
 
           if (filtered.isEmpty) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 64.0),
-                child: Text(
-                  localeCubit.translate('warehouse_empty_products'),
-                  style: textStyles.bodySans.copyWith(
+            return LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    TablerIcons.box,
+                    size: LedgerIconSize.empty,
                     color: colors.textTooltip,
-                    fontSize: 14,
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  Text(
+                    localeCubit.translate('warehouse_empty_products'),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  if (_hasActiveFilters) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _resetFilters,
+                      icon: const Icon(
+                        TablerIcons.x,
+                        size: LedgerIconSize.sm,
+                      ),
+                      label: Text(
+                        localeCubit.translate('warehouse_filters_reset'),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             );
           }
@@ -1288,181 +1824,173 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
               ? colors.accentRed
               : (isLowStock ? colors.accentAmber : colors.accentGreen);
 
-          return Material(
-            color: colors.surface,
-            borderRadius: BorderRadius.circular(12),
-            child: InkWell(
-              onTap: canWrite
-                  ? () => _showEditProductSheet(context, product)
-                  : null,
-              borderRadius: BorderRadius.circular(12),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Row(
-                  children: [
-                    _ProductThumb(product: product),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            localeCubit.translateMessage(product.name),
-                            style: textStyles.bodySans.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 15.5,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (product.categoryName != null &&
-                              product.categoryName!.isNotEmpty) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              product.categoryName!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: textStyles.captionSans.copyWith(
-                                color: colors.textSecondary,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 4),
-                          Row(
-                            children: [
-                              if (product.sku != null &&
-                                  product.sku!.isNotEmpty) ...[
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: colors.surfaceNested,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    product.sku!,
-                                    style: textStyles.captionSans.copyWith(
-                                      color: colors.textSecondary,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                              ],
-                              Text(
-                                localeCubit.translate(
-                                  'warehouse_product_price',
-                                  params: {'price': oCcy.format(product.price)},
-                                ),
-                                style: textStyles.captionSans.copyWith(
-                                  color: colors.textSecondary,
-                                  fontWeight: FontWeight.w500,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (product.barcode != null &&
-                              product.barcode!.isNotEmpty) ...[
-                            const SizedBox(height: 3),
-                            Row(
-                              children: [
-                                Icon(
-                                  TablerIcons.barcode,
-                                  size: 13,
-                                  color: colors.textSecondary,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  product.barcode!,
-                                  style: textStyles.captionSans.copyWith(
-                                    fontFamily: 'monospace',
-                                    color: colors.textSecondary,
-                                    fontSize: 11.5,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: stockStatusColor.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            localeCubit.translate(
-                              'warehouse_quantity_with_unit',
-                              params: {
-                                'quantity': formatLocalizedNumber(
-                                  context,
-                                  product.stockQty,
-                                ),
-                                'unit': localeCubit.translateMessage(
-                                  product.unit,
-                                ),
-                              },
-                            ),
-                            style: textStyles.captionSans.copyWith(
-                              color: stockStatusColor,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 12,
-                            ),
-                          ),
+          return LedgerCard(
+            borderRadius: 12,
+            padding: const EdgeInsets.all(14),
+            onTap: canWrite
+                ? () => _showEditProductSheet(context, product)
+                : null,
+            child: Row(
+              children: [
+                _ProductThumb(product: product),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        localeCubit.translateMessage(product.name),
+                        style: textStyles.bodySans.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
                         ),
-                        if (isLowStock) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            localeCubit.translate('warehouse_low_stock'),
-                            style: textStyles.captionSans.copyWith(
-                              color: isOutOfStock
-                                  ? colors.accentRed
-                                  : colors.accentAmber,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 4),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (product.categoryName != null &&
+                          product.categoryName!.isNotEmpty) ...[
+                        const SizedBox(height: 2),
                         Text(
-                          localeCubit.translate(
-                            'warehouse_amount_tjs',
-                            params: {
-                              'amount': oCcy.format(
-                                product.stockQty * product.price,
-                              ),
-                            },
-                          ),
+                          product.categoryName!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: textStyles.captionSans.copyWith(
-                            color: colors.textPrimary,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13.5,
+                            color: colors.textSecondary,
+                            fontSize: 12,
                           ),
                         ),
                       ],
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (product.sku != null && product.sku!.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceNested,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                product.sku!,
+                                style: textStyles.captionSans.copyWith(
+                                  color: colors.textSecondary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          Text(
+                            localeCubit.translate(
+                              'warehouse_product_price',
+                              params: {'price': oCcy.format(product.price)},
+                            ),
+                            style: textStyles.captionSans.copyWith(
+                              color: colors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (product.barcode != null &&
+                          product.barcode!.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            Icon(
+                              TablerIcons.barcode,
+                              size: LedgerIconSize.xs,
+                              color: colors.textSecondary,
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                product.barcode!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textStyles.captionSans.copyWith(
+                                  fontFamily: 'monospace',
+                                  color: colors.textSecondary,
+                                  fontSize: 11.5,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: stockStatusColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        localeCubit.translate(
+                          'warehouse_quantity_with_unit',
+                          params: {
+                            'quantity': formatLocalizedNumber(
+                              context,
+                              product.stockQty,
+                            ),
+                            'unit': localeCubit.translateMessage(product.unit),
+                          },
+                        ),
+                        style: textStyles.captionSans.copyWith(
+                          color: stockStatusColor,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    if (isLowStock || isOutOfStock) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        localeCubit.translate('warehouse_low_stock'),
+                        style: textStyles.captionSans.copyWith(
+                          color: isOutOfStock
+                              ? colors.accentRed
+                              : colors.accentAmber,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    Text(
+                      localeCubit.translate(
+                        'warehouse_amount_tjs',
+                        params: {
+                          'amount': oCcy.format(
+                            product.stockQty * product.price,
+                          ),
+                        },
+                      ),
+                      style: textStyles.bodyMono.copyWith(
+                        color: colors.textPrimary,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
                     ),
                   ],
                 ),
-              ),
+              ],
             ),
           );
         },
@@ -1471,49 +1999,294 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
   }
 }
 
-Widget _buildMovementsTab(BuildContext context, WarehouseLoaded state) {
-  final colors = context.colors;
-  final textStyles = context.textStyles;
-  final localeCubit = context.read<LanguageCubit>();
-  final oCcy = localizedDecimalFormat(context);
+class _WarehouseFilterChip extends StatelessWidget {
+  const _WarehouseFilterChip({
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+    this.accentColor,
+  });
 
-  return RefreshIndicator(
-    onRefresh: () => _refreshWarehouse(context),
-    child: ListView.separated(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16 + kLiquidNavClearance),
-      itemCount: state.movements.isEmpty ? 1 : state.movements.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        if (state.movements.isEmpty) {
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 64.0),
-              child: Text(
-                localeCubit.translate('warehouse_empty_movements'),
-                style: textStyles.bodySans.copyWith(
-                  color: colors.textTooltip,
-                  fontSize: 14,
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+  final Color? accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final textStyles = context.textStyles;
+    final activeBg = accentColor ?? colors.brand;
+
+    return Material(
+      color: selected ? activeBg : colors.surface,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: selected ? activeBg : colors.border,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: textStyles.captionSans.copyWith(
+                  color: selected ? colors.onBrand : colors.textPrimary,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  fontSize: 12,
                 ),
               ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? colors.onBrand.withValues(alpha: 0.25)
+                      : colors.surfaceNested,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '$count',
+                  style: textStyles.captionSans.copyWith(
+                    color: selected ? colors.onBrand : colors.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Widget _buildMovementsTab(BuildContext context, WarehouseLoaded state) {
+  return _WarehouseMovementsTab(state: state);
+}
+
+class _WarehouseMovementsTab extends StatefulWidget {
+  const _WarehouseMovementsTab({
+    required this.state,
+    this.embedded = false,
+    this.canManage = false,
+  });
+
+  final WarehouseLoaded state;
+  final bool embedded;
+  final bool canManage;
+
+  @override
+  State<_WarehouseMovementsTab> createState() => _WarehouseMovementsTabState();
+}
+
+class _WarehouseMovementsTabState extends State<_WarehouseMovementsTab> {
+  String _directionFilter = 'all';
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final textStyles = context.textStyles;
+    final localeCubit = context.watch<LanguageCubit>();
+    final oCcy = localizedDecimalFormat(context);
+    final all = widget.state.movements;
+    final incomeCount = all.where((m) => m.direction == 'income').length;
+    final expenseCount = all.length - incomeCount;
+    final filtered = switch (_directionFilter) {
+      'income' => all.where((m) => m.direction == 'income').toList(),
+      'expense' => all.where((m) => m.direction != 'income').toList(),
+      _ => all,
+    };
+
+    return RefreshIndicator(
+      onRefresh: () => _refreshWarehouse(context),
+      child: ListView(
+        primary: false,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          16 + kLiquidNavClearance,
+        ),
+        children: [
+          if (widget.embedded && widget.canManage) ...[
+            LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              localeCubit.translate(
+                                'warehouse_movement_income',
+                              ),
+                              style: textStyles.smallSans.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$incomeCount',
+                              style: textStyles.bodyMono.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: colors.accentGreen,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 28,
+                        margin: const EdgeInsets.symmetric(horizontal: 12),
+                        color: colors.border,
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              localeCubit.translate(
+                                'warehouse_movement_expense',
+                              ),
+                              style: textStyles.smallSans.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$expenseCount',
+                              style: textStyles.bodyMono.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: colors.accentRed,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: () => _showAddMovementDialog(context),
+                      icon: const Icon(
+                        TablerIcons.arrow_left_right,
+                        size: LedgerIconSize.md,
+                      ),
+                      label: Text(
+                        localeCubit.translate('warehouse_movement_btn'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          );
-        }
-        final m = state.movements[index];
-        return _buildMovementItem(context, m, oCcy);
-      },
-    ),
-  );
+            const SizedBox(height: 12),
+          ],
+          SingleChildScrollView(
+            primary: false,
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _WarehouseFilterChip(
+                  label: localeCubit.translate('warehouse_filter_all'),
+                  count: all.length,
+                  selected: _directionFilter == 'all',
+                  onTap: () => setState(() => _directionFilter = 'all'),
+                ),
+                const SizedBox(width: 8),
+                _WarehouseFilterChip(
+                  label: localeCubit.translate('warehouse_movement_income'),
+                  count: incomeCount,
+                  selected: _directionFilter == 'income',
+                  accentColor: colors.accentGreen,
+                  onTap: () => setState(() => _directionFilter = 'income'),
+                ),
+                const SizedBox(width: 8),
+                _WarehouseFilterChip(
+                  label: localeCubit.translate('warehouse_movement_expense'),
+                  count: expenseCount,
+                  selected: _directionFilter == 'expense',
+                  accentColor: colors.accentRed,
+                  onTap: () => setState(() => _directionFilter = 'expense'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (filtered.isEmpty)
+            LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    TablerIcons.arrows_exchange,
+                    size: LedgerIconSize.empty,
+                    color: colors.textTooltip,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    localeCubit.translate('warehouse_empty_movements'),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            )
+          else
+            ...filtered.map(
+              (m) => Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _buildMovementItem(context, m, oCcy),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 Widget _buildBatchesTab(
   BuildContext context,
   WarehouseLoaded state, {
   required bool canManage,
+  bool embedded = false,
 }) {
   final colors = context.colors;
   final textStyles = context.textStyles;
-  final localeCubit = context.read<LanguageCubit>();
+  final localeCubit = context.watch<LanguageCubit>();
 
   return RefreshIndicator(
     onRefresh: () async {
@@ -1522,51 +2295,88 @@ Widget _buildBatchesTab(
       await bloc.stream.firstWhere((s) => s is! WarehouseLoading);
     },
     child: ListView(
+      primary: false,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16 + kLiquidNavClearance),
+      padding: const EdgeInsets.fromLTRB(
+        16,
+        12,
+        16,
+        16 + kLiquidNavClearance,
+      ),
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          decoration: BoxDecoration(
-            color: colors.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: colors.border),
-          ),
-          child: Row(
+        LedgerCard(
+          borderRadius: 12,
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Text(
-                  localeCubit.translate('warehouse_batches_filter_expiring'),
-                  style: textStyles.captionSans.copyWith(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w500,
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      localeCubit.translate(
+                        'warehouse_batches_filter_expiring',
+                      ),
+                      style: textStyles.captionSans.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  Switch.adaptive(
+                    value: state.batchesExpiringOnly,
+                    activeThumbColor: colors.brand,
+                    onChanged: (v) {
+                      context.read<WarehouseBloc>().add(
+                        LoadBatchesRequested(expiringOnly: v),
+                      );
+                    },
+                  ),
+                ],
+              ),
+              if (embedded && canManage) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () => _showAddBatchDialog(context),
+                    icon: const Icon(
+                      TablerIcons.plus,
+                      size: LedgerIconSize.md,
+                    ),
+                    label: Text(
+                      localeCubit.translate('warehouse_add_batch_btn'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 ),
-              ),
-              Switch.adaptive(
-                value: state.batchesExpiringOnly,
-                activeThumbColor: colors.brand,
-                onChanged: (v) {
-                  context.read<WarehouseBloc>().add(
-                    LoadBatchesRequested(expiringOnly: v),
-                  );
-                },
-              ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: 12),
         if (state.batches.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 48),
-            child: Center(
-              child: Text(
-                localeCubit.translate('warehouse_empty_batches'),
-                style: textStyles.bodySans.copyWith(
+          LedgerCard(
+            borderRadius: 12,
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  TablerIcons.layers_linked,
+                  size: LedgerIconSize.empty,
                   color: colors.textTooltip,
-                  fontSize: 14,
                 ),
-              ),
+                const SizedBox(height: 8),
+                Text(
+                  localeCubit.translate('warehouse_empty_batches'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
           )
         else
@@ -1588,109 +2398,101 @@ Widget _buildBatchesTab(
                       : localeCubit.translate('warehouse_batch_no_expiry'));
 
             return Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Material(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(12),
-                child: InkWell(
-                  onTap: canManage
-                      ? () => _showEditBatchDialog(context, batch)
-                      : null,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: batch.isExpired || batch.isUrgent
-                            ? tone.withValues(alpha: 0.5)
-                            : colors.border,
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+              padding: const EdgeInsets.only(bottom: 10),
+              child: LedgerCard(
+                borderRadius: 12,
+                padding: const EdgeInsets.all(14),
+                borderColor: batch.isExpired || batch.isUrgent
+                    ? tone.withValues(alpha: 0.5)
+                    : colors.border,
+                onTap: canManage
+                    ? () => _showEditBatchDialog(context, batch)
+                    : null,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                batch.productName,
-                                style: textStyles.bodySans.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 15.5,
-                                ),
-                              ),
+                        Expanded(
+                          child: Text(
+                            batch.productName,
+                            style: textStyles.bodySans.copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 15,
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tone.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                riskLabel,
-                                style: textStyles.captionSans.copyWith(
-                                  color: tone,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          localeCubit.translate(
-                            'warehouse_batch_qty',
-                            params: {
-                              'qty': formatLocalizedNumber(context, batch.qty),
-                              'unit': batch.unit ?? '',
-                            },
-                          ),
-                          style: textStyles.captionSans.copyWith(
-                            color: colors.textSecondary,
-                            fontSize: 13,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (batch.expiryDate != null) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            localeCubit.translate(
-                              'warehouse_batch_expiry',
-                              params: {
-                                'date': formatLocalizedDateTime(
-                                  context,
-                                  batch.expiryDate!,
-                                  style: LocalizedDateTimeStyle.date,
-                                ),
-                              },
-                            ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tone.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            riskLabel,
                             style: textStyles.captionSans.copyWith(
                               color: tone,
                               fontWeight: FontWeight.w600,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ],
-                        if (batch.code != null && batch.code!.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            localeCubit.translate(
-                              'warehouse_batch_code',
-                              params: {'code': batch.code},
-                            ),
-                            style: textStyles.captionSans.copyWith(
-                              color: colors.textTooltip,
                               fontSize: 12,
                             ),
                           ),
-                        ],
+                        ),
                       ],
                     ),
-                  ),
+                    const SizedBox(height: 8),
+                    Text(
+                      localeCubit.translate(
+                        'warehouse_batch_qty',
+                        params: {
+                          'qty': formatLocalizedNumber(context, batch.qty),
+                          'unit': batch.unit ?? '',
+                        },
+                      ),
+                      style: textStyles.captionSans.copyWith(
+                        color: colors.textSecondary,
+                        fontSize: 13,
+                      ),
+                    ),
+                    if (batch.expiryDate != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        localeCubit.translate(
+                          'warehouse_batch_expiry',
+                          params: {
+                            'date': formatLocalizedDateTime(
+                              context,
+                              batch.expiryDate!,
+                              style: LocalizedDateTimeStyle.date,
+                            ),
+                          },
+                        ),
+                        style: textStyles.captionSans.copyWith(
+                          color: tone,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ],
+                    if (batch.code != null && batch.code!.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        localeCubit.translate(
+                          'warehouse_batch_code',
+                          params: {'code': batch.code},
+                        ),
+                        style: textStyles.captionSans.copyWith(
+                          color: colors.textTooltip,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             );
@@ -1717,21 +2519,22 @@ Widget _buildAnalysisTab(BuildContext context, WarehouseLoaded state) {
   final analysis = state.stockAnalysis;
 
   return ListView(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16 + kLiquidNavClearance),
+    primary: false,
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16 + kLiquidNavClearance),
     children: [
-      Container(
+      LedgerCard(
+        borderRadius: 12,
         padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: colors.surface,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: colors.border),
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Icon(TablerIcons.chart_bar, size: 20, color: colors.brand),
+                Icon(
+                  TablerIcons.chart_bar,
+                  size: LedgerIconSize.lg,
+                  color: colors.brand,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -1768,7 +2571,7 @@ Widget _buildAnalysisTab(BuildContext context, WarehouseLoaded state) {
                         color: colors.surface,
                       ),
                     )
-                  : const Icon(TablerIcons.refresh),
+                  : const Icon(TablerIcons.refresh, size: LedgerIconSize.md),
               label: Text(
                 language.translate(
                   analysis == null
@@ -1806,158 +2609,145 @@ Widget _buildAnalysisTab(BuildContext context, WarehouseLoaded state) {
       ],
       if (analysis != null) ...[
         const SizedBox(height: 16),
-        Row(
-          children: [
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      language.translate('warehouse_analysis_stat_items'),
-                      style: textStyles.captionSans.copyWith(
-                        color: colors.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${analysis.totalItems}',
-                      style: textStyles.h2Sans.copyWith(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 20,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      language.translate('warehouse_analysis_stat_zero'),
-                      style: textStyles.captionSans.copyWith(
-                        color: colors.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${analysis.zeroItems}',
-                      style: textStyles.h2Sans.copyWith(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 20,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      language.translate('warehouse_analysis_stat_value'),
-                      style: textStyles.captionSans.copyWith(
-                        color: colors.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      oCcy.format(analysis.stockValue),
-                      style: textStyles.bodyMono.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: colors.brand,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(
-                    color: analysis.atRiskAmount > 0
-                        ? colors.accentRed.withValues(alpha: 0.4)
-                        : colors.border,
+        LedgerPairRow(
+          gap: 10,
+          left: LedgerCard(
+            borderRadius: 12,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  language.translate('warehouse_analysis_stat_items'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                    fontSize: 13,
                   ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      language.translate('warehouse_analysis_stat_risk'),
-                      style: textStyles.captionSans.copyWith(
-                        color: colors.textSecondary,
-                        fontSize: 13,
-                      ),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${analysis.totalItems}',
+                    style: textStyles.h2Sans.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 20,
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      oCcy.format(analysis.atRiskAmount),
-                      style: textStyles.bodyMono.copyWith(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 16,
-                        color: analysis.atRiskAmount > 0
-                            ? colors.accentRed
-                            : colors.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      language.translate(
-                        'warehouse_analysis_stat_risk_hint',
-                        params: {
-                          'count': '${analysis.expiringCount}',
-                          'expired': '${analysis.expiredCount}',
-                        },
-                      ),
-                      style: textStyles.captionSans.copyWith(
-                        color: colors.textTooltip,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
+          right: LedgerCard(
+            borderRadius: 12,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  language.translate('warehouse_analysis_stat_zero'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '${analysis.zeroItems}',
+                    style: textStyles.h2Sans.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 20,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        LedgerPairRow(
+          gap: 10,
+          left: LedgerCard(
+            borderRadius: 12,
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  language.translate('warehouse_analysis_stat_value'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    oCcy.format(analysis.stockValue),
+                    style: textStyles.bodyMono.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: colors.brand,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          right: LedgerCard(
+            borderRadius: 12,
+            padding: const EdgeInsets.all(14),
+            borderColor: analysis.atRiskAmount > 0
+                ? colors.accentRed.withValues(alpha: 0.4)
+                : colors.border,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  language.translate('warehouse_analysis_stat_risk'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    oCcy.format(analysis.atRiskAmount),
+                    style: textStyles.bodyMono.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                      color: analysis.atRiskAmount > 0
+                          ? colors.accentRed
+                          : colors.textPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  language.translate(
+                    'warehouse_analysis_stat_risk_hint',
+                    params: {
+                      'count': '${analysis.expiringCount}',
+                      'expired': '${analysis.expiredCount}',
+                    },
+                  ),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textTooltip,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
         if (analysis.summary.trim().isNotEmpty) ...[
           const SizedBox(height: 16),

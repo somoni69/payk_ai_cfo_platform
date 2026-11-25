@@ -144,7 +144,7 @@ Widget _buildOneCTab(
                     ),
                     child: Icon(
                       TablerIcons.arrows_exchange,
-                      size: 26,
+                      size: 24,
                       color: colors.textSecondary,
                     ),
                   ),
@@ -395,7 +395,7 @@ Widget _buildOneCRowCard(
                 children: [
                   Icon(
                     isMatched ? TablerIcons.check : TablerIcons.alert_triangle,
-                    size: 13,
+                    size: 14,
                     color: isMatched ? colors.accentGreen : colors.accentRed,
                   ),
                   const SizedBox(width: 4),

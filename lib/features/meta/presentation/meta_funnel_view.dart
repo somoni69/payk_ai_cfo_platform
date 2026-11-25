@@ -701,7 +701,7 @@ class _FunnelSheetBodyState extends State<_FunnelSheetBody> {
             contentPadding: EdgeInsets.zero,
             title: Text(stage.name),
             trailing: stage.id == widget.thread.stageId
-                ? Icon(Icons.check, color: context.colors.brand)
+                ? Icon(TablerIcons.check, size: 18, color: context.colors.brand)
                 : null,
             onTap: () => _stage(stage.id),
           ),
@@ -711,7 +711,7 @@ class _FunnelSheetBodyState extends State<_FunnelSheetBody> {
           contentPadding: EdgeInsets.zero,
           title: Text(language.translate('meta_funnel_none')),
           trailing: widget.thread.assigneeId == null
-              ? Icon(Icons.check, color: context.colors.brand)
+              ? Icon(TablerIcons.check, size: 18, color: context.colors.brand)
               : null,
           onTap: () => _assignee(null),
         ),
@@ -720,7 +720,7 @@ class _FunnelSheetBodyState extends State<_FunnelSheetBody> {
             contentPadding: EdgeInsets.zero,
             title: Text(person.fullName),
             trailing: person.id == widget.thread.assigneeId
-                ? Icon(Icons.check, color: context.colors.brand)
+                ? Icon(TablerIcons.check, size: 18, color: context.colors.brand)
                 : null,
             onTap: () => _assignee(person.id),
           ),

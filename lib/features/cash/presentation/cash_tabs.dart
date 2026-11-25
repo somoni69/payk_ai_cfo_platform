@@ -12,8 +12,9 @@ extension _CashTabBuilders on _CashViewMixin {
   Widget _buildOperationsTab(
     BuildContext context,
     CashLoaded state,
-    bool isViewer,
-  ) {
+    bool isViewer, {
+    bool showShiftHero = true,
+  }) {
     final colors = context.colors;
     final textStyles = context.textStyles;
     final language = context.watch<LanguageCubit>();
@@ -34,39 +35,100 @@ extension _CashTabBuilders on _CashViewMixin {
       fallbackRole: role,
     );
 
+    final headerItems = <Widget>[
+      if (showShiftHero) _buildShiftHero(context, state, isViewer),
+      TextField(
+        controller: _searchController,
+        style: textStyles.bodySans,
+        onChanged: (val) {
+          context.read<CashBloc>().add(_filterEvent(query: val));
+        },
+        decoration: InputDecoration(
+          hintText: language.translate('cash_search_counterparty_hint'),
+          prefixIcon: Icon(
+            TablerIcons.search,
+            size: LedgerIconSize.md,
+            color: colors.textSecondary,
+          ),
+          suffixIcon: _searchController.text.isNotEmpty
+              ? IconButton(
+                  onPressed: () {
+                    _searchController.clear();
+                    _rebuild();
+                    context.read<CashBloc>().add(_filterEvent(query: ''));
+                  },
+                  icon: Icon(
+                    TablerIcons.x,
+                    size: LedgerIconSize.sm,
+                    color: colors.textSecondary,
+                  ),
+                )
+              : null,
+        ),
+      ),
+      if (_hasActiveFilters)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: colors.brand.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: colors.brand.withValues(alpha: 0.25)),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                TablerIcons.filter,
+                size: LedgerIconSize.sm,
+                color: colors.brand,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  language.translate('cash_filters_active_banner'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.brand,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _clearFilters(context),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(language.translate('cash_filters_reset')),
+              ),
+            ],
+          ),
+        ),
+    ];
+
+    final headerCount = headerItems.length;
+
     return RefreshIndicator(
       onRefresh: () => _refreshCash(context),
       child: ListView.separated(
+        primary: false,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16 + kLiquidNavClearance),
-        itemCount: 2 + (isEmpty ? 1 : grouped.length),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          16 + kLiquidNavClearance,
+        ),
+        itemCount: headerCount + (isEmpty ? 1 : grouped.length),
         separatorBuilder: (context, index) =>
-            SizedBox(height: index == 0 ? 14 : 8),
+            SizedBox(height: index < headerCount ? 10 : 8),
         itemBuilder: (context, index) {
-          if (index == 0) {
-            return _buildShiftHero(context, state, isViewer);
-          }
-          if (index == 1) {
-            return TextField(
-              controller: _searchController,
-              style: textStyles.bodySans,
-              onChanged: (val) {
-                context.read<CashBloc>().add(_filterEvent(query: val));
-              },
-              decoration: InputDecoration(
-                hintText: language.translate('cash_search_counterparty_hint'),
-                prefixIcon: Icon(
-                  TablerIcons.search,
-                  size: 18,
-                  color: colors.textSecondary,
-                ),
-              ),
-            );
+          if (index < headerCount) {
+            return headerItems[index];
           }
           if (isEmpty) {
             return _buildFilteredEmpty(context, state);
           }
-          final item = grouped[index - 2];
+          final item = grouped[index - headerCount];
           if (item.$1 != null) {
             return Padding(
               padding: const EdgeInsets.only(top: 8, bottom: 2),
@@ -168,36 +230,54 @@ extension _CashTabBuilders on _CashViewMixin {
         state.dateTo != null ||
         state.query.trim().isNotEmpty;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 16),
-      child: Column(
-        children: [
-          Text(
-            language.translate(
-              filtered
-                  ? 'cash_operations_filtered_empty'
-                  : 'cash_operations_empty',
+      padding: const EdgeInsets.symmetric(vertical: 32),
+      child: LedgerCard(
+        padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+        child: Column(
+          children: [
+            Icon(
+              filtered ? TablerIcons.filter_off : TablerIcons.receipt_off,
+              size: LedgerIconSize.empty,
+              color: colors.textTooltip,
             ),
-            style: textStyles.bodySans.copyWith(color: colors.textSecondary),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            language.translate(
-              filtered
-                  ? 'cash_operations_filtered_hint'
-                  : 'cash_operations_empty_hint',
+            const SizedBox(height: 10),
+            Text(
+              language.translate(
+                filtered
+                    ? 'cash_operations_filtered_empty'
+                    : 'cash_operations_empty',
+              ),
+              style: textStyles.bodySans.copyWith(
+                color: colors.textPrimary,
+                fontWeight: FontWeight.w500,
+              ),
+              textAlign: TextAlign.center,
             ),
-            style: textStyles.captionSans.copyWith(color: colors.textSecondary),
-            textAlign: TextAlign.center,
-          ),
-          if (filtered) ...[
-            const SizedBox(height: 12),
-            TextButton(
-              onPressed: () => _clearFilters(context),
-              child: Text(language.translate('cash_filters_reset')),
+            const SizedBox(height: 6),
+            Text(
+              language.translate(
+                filtered
+                    ? 'cash_operations_filtered_hint'
+                    : 'cash_operations_empty_hint',
+              ),
+              style: textStyles.captionSans.copyWith(
+                color: colors.textSecondary,
+              ),
+              textAlign: TextAlign.center,
             ),
+            if (filtered) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () => _clearFilters(context),
+                icon: const Icon(
+                  TablerIcons.refresh,
+                  size: LedgerIconSize.md,
+                ),
+                label: Text(language.translate('cash_filters_reset')),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -560,9 +640,26 @@ extension _CashTabBuilders on _CashViewMixin {
 
     if (state.shifts.isEmpty) {
       return Center(
-        child: Text(
-          language.translate('cash_shifts_empty'),
-          style: textStyles.bodySans.copyWith(color: colors.textSecondary),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                TablerIcons.clock_off,
+                size: LedgerIconSize.empty,
+                color: colors.textTooltip,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                language.translate('cash_shifts_empty'),
+                style: textStyles.bodySans.copyWith(
+                  color: colors.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -570,9 +667,14 @@ extension _CashTabBuilders on _CashViewMixin {
     return RefreshIndicator(
       onRefresh: () => _refreshCash(context),
       child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16 + kLiquidNavClearance),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          16 + kLiquidNavClearance,
+        ),
         itemCount: state.shifts.length,
-        separatorBuilder: (context, index) => const SizedBox(height: 6),
+        separatorBuilder: (context, index) => const SizedBox(height: 8),
         itemBuilder: (context, index) {
           final shift = state.shifts[index];
           final diff = shift.difference ?? 0.0;
@@ -583,70 +685,98 @@ extension _CashTabBuilders on _CashViewMixin {
               horizontal: 12,
               vertical: 4,
             ),
-            title: Column(
+            title: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  shift.registerName ??
-                      language.translate('cash_default_register'),
-                  style: textStyles.bodySans.copyWith(
-                    fontWeight: FontWeight.w500,
+                Container(
+                  width: 36,
+                  height: 36,
+                  margin: const EdgeInsets.only(top: 2),
+                  decoration: BoxDecoration(
+                    color: shift.isOpen
+                        ? colors.accentGreen.withValues(alpha: 0.1)
+                        : colors.surfaceNested,
+                    borderRadius: BorderRadius.circular(8),
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  "${language.translate('cash_detail_cashier')}: ${shift.cashierName ?? language.translate('role_director')}",
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textSecondary,
+                  child: Icon(
+                    shift.isOpen
+                        ? TablerIcons.circle_check
+                        : TablerIcons.clock_hour_4,
+                    size: LedgerIconSize.md,
+                    color: shift.isOpen
+                        ? colors.accentGreen
+                        : colors.textSecondary,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                 ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 0,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (shift.isOpen && !isViewer)
-                      TextButton(
-                        onPressed: () =>
-                            _showCloseShiftBottomSheet(context, shift),
-                        child: Text(
-                          language.translate('cash_close_shift_action'),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        shift.registerName ??
+                            language.translate('cash_default_register'),
+                        style: textStyles.bodySans.copyWith(
+                          fontWeight: FontWeight.w600,
                         ),
-                      )
-                    else ...[
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceNested,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          language.translate('cash_shift_closed_at'),
-                          style: textStyles.captionSans.copyWith(
-                            color: colors.textSecondary,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      if (shift.id != null)
-                        TextButton(
-                          onPressed: () =>
-                              _showShiftReportSheet(context, shift.id!),
-                          child: Text(
-                            language.translate('cash_shift_report_open'),
-                          ),
+                      const SizedBox(height: 2),
+                      Text(
+                        "${language.translate('cash_detail_cashier')}: ${shift.cashierName ?? language.translate('role_director')}",
+                        style: textStyles.captionSans.copyWith(
+                          color: colors.textSecondary,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 0,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (shift.isOpen && !isViewer)
+                            TextButton(
+                              onPressed: () =>
+                                  _showCloseShiftBottomSheet(context, shift),
+                              child: Text(
+                                language.translate('cash_close_shift_action'),
+                              ),
+                            )
+                          else ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.surfaceNested,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                language.translate('cash_shift_closed_at'),
+                                style: textStyles.captionSans.copyWith(
+                                  color: colors.textSecondary,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (shift.id != null)
+                              TextButton(
+                                onPressed: () =>
+                                    _showShiftReportSheet(context, shift.id!),
+                                child: Text(
+                                  language.translate('cash_shift_report_open'),
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
                     ],
-                  ],
+                  ),
                 ),
               ],
             ),
@@ -729,14 +859,33 @@ extension _CashTabBuilders on _CashViewMixin {
 
     if (summaries.isEmpty) {
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16 + kLiquidNavClearance),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          12,
+          16,
+          16 + kLiquidNavClearance,
+        ),
         children: [
           const SalesProfitCard(),
           const SizedBox(height: 16),
-          Center(
-            child: Text(
-              language.translate('cash_register_summary_empty'),
-              style: textStyles.captionSans.copyWith(color: colors.textTooltip),
+          LedgerCard(
+            padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
+            child: Column(
+              children: [
+                Icon(
+                  TablerIcons.building_bank,
+                  size: LedgerIconSize.empty,
+                  color: colors.textTooltip,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  language.translate('cash_register_summary_empty'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ),
           ),
         ],
@@ -775,6 +924,21 @@ extension _CashTabBuilders on _CashViewMixin {
               children: [
                 Row(
                   children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: (isNegativeNet ? colors.accentRed : colors.brand)
+                            .withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(
+                        TablerIcons.building_bank,
+                        size: LedgerIconSize.md,
+                        color: isNegativeNet ? colors.accentRed : colors.brand,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         language.translateMessage(row.registerName),
@@ -1076,10 +1240,19 @@ class _CashOneCKkmViewState extends State<CashOneCKkmView> {
       child: Row(
         children: [
           Expanded(
-            child: OutlinedButton(
+            child: OutlinedButton.icon(
               onPressed: () => _pickDate(from: true),
-              child: Text(
-                '${language.translate('cash_onec_date_from')}: ${formatLocalizedDateTime(context, _dateFrom, style: LocalizedDateTimeStyle.date)}',
+              icon: Icon(
+                TablerIcons.calendar,
+                size: LedgerIconSize.sm,
+                color: colors.textSecondary,
+              ),
+              label: Text(
+                formatLocalizedDateTime(
+                  context,
+                  _dateFrom,
+                  style: LocalizedDateTimeStyle.date,
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1087,10 +1260,19 @@ class _CashOneCKkmViewState extends State<CashOneCKkmView> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: OutlinedButton(
+            child: OutlinedButton.icon(
               onPressed: () => _pickDate(from: false),
-              child: Text(
-                '${language.translate('cash_onec_date_to')}: ${formatLocalizedDateTime(context, _dateTo, style: LocalizedDateTimeStyle.date)}',
+              icon: Icon(
+                TablerIcons.calendar_event,
+                size: LedgerIconSize.sm,
+                color: colors.textSecondary,
+              ),
+              label: Text(
+                formatLocalizedDateTime(
+                  context,
+                  _dateTo,
+                  style: LocalizedDateTimeStyle.date,
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -1107,7 +1289,11 @@ class _CashOneCKkmViewState extends State<CashOneCKkmView> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : Icon(TablerIcons.refresh, color: colors.brand),
+                : Icon(
+                    TablerIcons.refresh,
+                    size: LedgerIconSize.lg,
+                    color: colors.brand,
+                  ),
           ),
         ],
       ),
@@ -1808,10 +1994,23 @@ class _CashEditsViewState extends State<CashEditsView> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(
-            language.translate('cash_edits_empty'),
-            style: textStyles.bodySans.copyWith(color: colors.textSecondary),
-            textAlign: TextAlign.center,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                TablerIcons.shield_check,
+                size: LedgerIconSize.empty,
+                color: colors.accentGreen,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                language.translate('cash_edits_empty'),
+                style: textStyles.bodySans.copyWith(
+                  color: colors.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ],
           ),
         ),
       );
@@ -1820,7 +2019,12 @@ class _CashEditsViewState extends State<CashEditsView> {
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          14,
+          16,
+          24 + kLiquidNavClearance,
+        ),
         itemCount: _page.items.length + 1,
         separatorBuilder: (_, _) => const SizedBox(height: 10),
         itemBuilder: (context, index) {
@@ -1834,21 +2038,31 @@ class _CashEditsViewState extends State<CashEditsView> {
           }
           final row = _page.items[index - 1];
           final open = _openId == row.id;
-          return Container(
+          return LedgerCard(
             padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: colors.border),
-            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 InkWell(
+                  borderRadius: BorderRadius.circular(8),
                   onTap: () => setState(() => _openId = open ? null : row.id),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: colors.accentRed.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(
+                          TablerIcons.receipt_off,
+                          size: LedgerIconSize.md,
+                          color: colors.accentRed,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1880,14 +2094,28 @@ class _CashEditsViewState extends State<CashEditsView> {
                           ],
                         ),
                       ),
-                      if (row.amountRemoved != null)
-                        Text(
-                          '−${formatLocalizedNumber(context, row.amountRemoved!)}',
-                          style: textStyles.bodyMono.copyWith(
-                            color: colors.accentRed,
-                            fontWeight: FontWeight.w700,
+                      const SizedBox(width: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          if (row.amountRemoved != null)
+                            Text(
+                              '−${formatLocalizedNumber(context, row.amountRemoved!)}',
+                              style: textStyles.bodyMono.copyWith(
+                                color: colors.accentRed,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          const SizedBox(height: 2),
+                          Icon(
+                            open
+                                ? TablerIcons.chevron_up
+                                : TablerIcons.chevron_down,
+                            size: LedgerIconSize.sm,
+                            color: colors.textTooltip,
                           ),
-                        ),
+                        ],
+                      ),
                     ],
                   ),
                 ),

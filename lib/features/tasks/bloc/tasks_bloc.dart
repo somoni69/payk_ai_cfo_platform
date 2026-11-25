@@ -146,11 +146,19 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
       );
       final finalTasks = List<Task>.from(current.tasks)
         ..[targetIndex] = updated;
+      final finalMyTasks = [
+        for (final t in current.myTasks) t.id == updated.id ? updated : t,
+      ];
+      final finalAssigned = [
+        for (final t in current.assignedToMe) t.id == updated.id ? updated : t,
+      ];
       final finalPending = Set<String>.from(pending)..remove(event.taskId);
 
       emit(
         current.copyWith(
           tasks: finalTasks,
+          myTasks: finalMyTasks,
+          assignedToMe: finalAssigned,
           pendingStatusTaskIds: finalPending,
           lastStatusUpdateResult: TaskStatusUpdateResult(
             operationId: DateTime.now().millisecondsSinceEpoch.toString(),
@@ -246,7 +254,7 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
   ) async {
     if (state is! TasksLoaded) return;
     final current = state as TasksLoaded;
-    if (current.myTasksLoaded) return;
+    if (!event.forceRefresh && current.myTasksLoaded) return;
     emit(current.copyWith(isMyTasksLoading: true));
 
     try {

@@ -1,3 +1,4 @@
+import '../../loyalty/domain/loyalty_models.dart';
 import 'pos_pricing.dart';
 import 'transaction_model.dart';
 
@@ -5,6 +6,8 @@ double _num(dynamic value) {
   if (value is num) return value.toDouble();
   return double.tryParse('${value ?? ''}'.replaceAll(',', '.')) ?? 0;
 }
+
+double? _optNum(dynamic value) => value == null ? null : _num(value);
 
 int _int(dynamic value) {
   if (value is int) return value;
@@ -17,6 +20,221 @@ DateTime _time(dynamic value) =>
 
 Map<String, dynamic>? _map(dynamic value) =>
     value is Map ? Map<String, dynamic>.from(value) : null;
+
+// ---------------------------------------------------------------- Касса PAYK ↔ «ПАЙК»
+
+class PosLoyaltyLink {
+  const PosLoyaltyLink({
+    required this.enabled,
+    this.terminalId,
+    this.terminalName,
+    this.formatCode,
+  });
+
+  final bool enabled;
+  final int? terminalId;
+  final String? terminalName;
+  final String? formatCode;
+
+  bool get available => enabled && terminalId != null;
+  bool get programOff => !enabled && terminalId != null;
+
+  factory PosLoyaltyLink.fromJson(Map<String, dynamic> json) {
+    final t = _map(json['terminal']);
+    return PosLoyaltyLink(
+      enabled: json['enabled'] == true,
+      terminalId: t == null ? null : _int(t['id']),
+      terminalName: t?['name']?.toString(),
+      formatCode: t?['format_code']?.toString(),
+    );
+  }
+}
+
+class PosLoyaltyInput {
+  const PosLoyaltyInput({
+    required this.previewId,
+    required this.expectedCash,
+    required this.expectedCoupon,
+    required this.expectedPayk,
+  });
+
+  final int previewId;
+  final double expectedCash;
+  final double expectedCoupon;
+  final double expectedPayk;
+
+  Map<String, dynamic> toJson() => {
+    'preview_id': previewId,
+    'expected_cash': moneyApi(expectedCash),
+    'expected_coupon': moneyApi(expectedCoupon),
+    'expected_payk': moneyApi(expectedPayk),
+  };
+}
+
+class PosLoyaltyCart {
+  const PosLoyaltyCart({
+    required this.pos,
+    required this.beforeCoupon,
+    required this.coupon,
+    required this.total,
+  });
+
+  final LoyaltyPosState pos;
+  final double beforeCoupon;
+  final double coupon;
+  final double total;
+
+  factory PosLoyaltyCart.fromJson(Map<String, dynamic> json) {
+    final cart = _map(json['cart']) ?? const <String, dynamic>{};
+    return PosLoyaltyCart(
+      pos: LoyaltyPosState.fromJson(json),
+      beforeCoupon: _num(cart['before_coupon']),
+      coupon: _num(cart['coupon']),
+      total: _num(cart['total']),
+    );
+  }
+}
+
+class PosLookupBill {
+  const PosLookupBill({
+    required this.posReceiptId,
+    required this.extId,
+    required this.ts,
+    required this.amount,
+    required this.mode,
+    required this.format,
+    required this.state,
+    this.receiptNo,
+  });
+
+  final int posReceiptId;
+  final int? receiptNo;
+  final String extId;
+  final String ts;
+  final double amount;
+  final String mode;
+  final String format;
+  final String state;
+
+  factory PosLookupBill.fromJson(Map<String, dynamic> json) {
+    return PosLookupBill(
+      posReceiptId: _int(json['pos_receipt_id']),
+      receiptNo: json['receipt_no'] == null ? null : _int(json['receipt_no']),
+      extId: '${json['ext_id'] ?? ''}',
+      ts: '${json['ts'] ?? ''}',
+      amount: _num(json['amount']),
+      mode: '${json['mode'] ?? 'earn'}',
+      format: '${json['format'] ?? ''}',
+      state: '${json['state'] ?? ''}',
+    );
+  }
+}
+
+class PosLookupResult {
+  const PosLookupResult({required this.member, required this.bills});
+
+  final LoyaltyMember member;
+  final List<PosLookupBill> bills;
+
+  factory PosLookupResult.fromJson(Map<String, dynamic> json) {
+    final rawBills = json['bills'];
+    return PosLookupResult(
+      member: LoyaltyMember.fromJson(_map(json['member']) ?? const {}),
+      bills: rawBills is List
+          ? [
+              for (final item in rawBills)
+                if (item is Map)
+                  PosLookupBill.fromJson(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
+    );
+  }
+}
+
+class ReturnQuote {
+  const ReturnQuote({
+    required this.total,
+    required this.paykBack,
+    required this.moneyBack,
+    required this.reversedEarn,
+    required this.burnLost,
+    required this.memberDeleted,
+    this.paykKept = 0,
+    this.couponAction,
+    this.reversedCoupon = 0,
+    this.couponValidTo,
+  });
+
+  final double total;
+  final double paykBack;
+  final double moneyBack;
+  final double reversedEarn;
+  final double burnLost;
+  final bool memberDeleted;
+  final double paykKept;
+  final String? couponAction;
+  final double reversedCoupon;
+  final String? couponValidTo;
+
+  factory ReturnQuote.fromJson(Map<String, dynamic> json) {
+    return ReturnQuote(
+      total: _num(json['total']),
+      paykBack: _num(json['payk_back']),
+      moneyBack: _num(json['money_back']),
+      reversedEarn: _num(json['reversed_earn']),
+      burnLost: _num(json['burn_lost']),
+      memberDeleted: json['member_deleted'] == true,
+      paykKept: _num(json['payk_kept']),
+      couponAction: json['coupon_action']?.toString(),
+      reversedCoupon: _num(json['reversed_coupon']),
+      couponValidTo: json['coupon_valid_to']?.toString(),
+    );
+  }
+}
+
+class ReceiptLoyalty {
+  const ReceiptLoyalty({
+    required this.billId,
+    required this.earn,
+    required this.burn,
+    required this.round,
+    required this.coupon,
+    this.mode,
+    this.memberName,
+    this.memberPhone,
+    this.memberStatus,
+  });
+
+  final int billId;
+  final String? memberName;
+  final String? memberPhone;
+  final int? memberStatus;
+  final double earn;
+  final double burn;
+  final double round;
+  final double coupon;
+  final String? mode;
+
+  factory ReceiptLoyalty.fromJson(Map<String, dynamic> json) {
+    final bill = _map(json['bill']);
+    final src = bill ?? json;
+    final member = _map(json['member']);
+    final name = member?['name']?.toString() ?? member?['first_name']?.toString();
+    return ReceiptLoyalty(
+      billId: _int(json['bill_id'] ?? src['id']),
+      memberName: name,
+      memberPhone: member?['phone']?.toString(),
+      memberStatus: member?['status'] == null ? null : _int(member!['status']),
+      earn: _num(src['earn']),
+      burn: _num(src['burn']),
+      round: _num(src['round']),
+      coupon: _num(src['coupon']),
+      mode: src['mode']?.toString(),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- чеки, списания, отложенные
 
 class PosReceiptLine {
   const PosReceiptLine({
@@ -87,6 +305,13 @@ class PosReceipt {
     this.lines = const [],
     this.refundTotal = 0,
     this.saleTotal = 0,
+    this.paykAmount,
+    this.loyalty,
+    this.paykBack,
+    this.burnLost,
+    this.paykKept,
+    this.loyaltyNote,
+    this.loyaltyNoteCode,
   });
 
   final int id;
@@ -105,11 +330,19 @@ class PosReceipt {
   final List<PosReceiptLine> lines;
   final double refundTotal;
   final double saleTotal;
+  final double? paykAmount;
+  final ReceiptLoyalty? loyalty;
+  final double? paykBack;
+  final double? burnLost;
+  final double? paykKept;
+  final String? loyaltyNote;
+  final String? loyaltyNoteCode;
 
   bool get canAct => kind == 'sale' && returnState != 'full';
 
   factory PosReceipt.fromJson(Map<String, dynamic> json) {
     final rawLines = json['lines'];
+    final rawLoyalty = _map(json['loyalty']);
     return PosReceipt(
       id: _int(json['id']),
       receiptNo: json['receipt_no'] == null ? null : _int(json['receipt_no']),
@@ -133,6 +366,13 @@ class PosReceipt {
           : const [],
       refundTotal: _num(json['refund_total']),
       saleTotal: _num(json['sale_total']),
+      paykAmount: _optNum(json['payk_amount']),
+      loyalty: rawLoyalty == null ? null : ReceiptLoyalty.fromJson(rawLoyalty),
+      paykBack: _optNum(json['payk_back']),
+      burnLost: _optNum(json['burn_lost']),
+      paykKept: _optNum(json['payk_kept']),
+      loyaltyNote: json['loyalty_note']?.toString(),
+      loyaltyNoteCode: json['loyalty_note_code']?.toString(),
     );
   }
 }
@@ -361,8 +601,30 @@ class ReturnLineInput {
   };
 }
 
-/// Чеки, возвраты, обмены, списания, отложенные корзины и движения ящика.
+/// Чеки, возвраты, обмены, списания, отложенные корзины, движения ящика и связка с «ПАЙК».
 abstract class PosDocumentsRepository {
+  Future<PosLoyaltyLink> posLoyalty(int registerId);
+
+  Future<PosLoyaltyCart> pricePosLoyaltyCart({
+    required int previewId,
+    required int registerId,
+    required List<PosSaleLine> lines,
+    double? receiptDiscountPercent,
+    required String pay,
+    double? cardAmount,
+  });
+
+  Future<PosLookupResult> lookupPosLoyalty({
+    required int terminalId,
+    required String code,
+  });
+
+  Future<ReturnQuote> quoteReturn({
+    required int receiptId,
+    required int registerId,
+    required List<ReturnLineInput> lines,
+  });
+
   Future<PosReceipt> sell({
     required int registerId,
     required List<PosSaleLine> lines,
@@ -373,6 +635,7 @@ abstract class PosDocumentsRepository {
     double? receiptDiscountPercent,
     int? heldId,
     String? pin,
+    PosLoyaltyInput? loyalty,
     required String requestId,
   });
 
@@ -393,6 +656,9 @@ abstract class PosDocumentsRepository {
     String? writeoffReason,
     String? comment,
     String? pin,
+    double? expectedTotal,
+    double? expectedPayk,
+    double? expectedPaykKept,
     required String requestId,
   });
 
@@ -405,6 +671,9 @@ abstract class PosDocumentsRepository {
     String? writeoffReason,
     String? comment,
     String? pin,
+    double? expectedTotal,
+    double? expectedPayk,
+    double? expectedPaykKept,
     required String requestId,
   });
 

@@ -67,6 +67,110 @@ class PosCartPrice {
   double lineAmount(int index) => lineAmountsCents[index] / 100;
 }
 
+class PosCouponCart {
+  const PosCouponCart({
+    required this.beforeCouponCents,
+    required this.couponCents,
+    required this.totalCents,
+    required this.lineAmountsCents,
+    required this.invalid,
+  });
+
+  final int beforeCouponCents;
+  final int couponCents;
+  final int totalCents;
+  final List<int> lineAmountsCents;
+  final bool invalid;
+
+  double get total => totalCents / 100;
+  double get coupon => couponCents / 100;
+  double get beforeCoupon => beforeCouponCents / 100;
+}
+
+/// Раскладывает купон ко дню рождения по строкам методом наибольших остатков.
+PosCouponCart applyPosCoupon(PosCartPrice cart, int couponCents) {
+  final before = cart.totalCents;
+  final coupon = couponCents < 0 ? 0 : couponCents;
+  final tooBig = coupon > before;
+  final shares = allocateCents(tooBig ? before : coupon, cart.lineAmountsCents);
+  final amounts = <int>[];
+  var applied = 0;
+  for (var i = 0; i < cart.lineAmountsCents.length; i++) {
+    amounts.add(cart.lineAmountsCents[i] - shares[i]);
+    applied += shares[i];
+  }
+  return PosCouponCart(
+    beforeCouponCents: before,
+    couponCents: applied,
+    totalCents: before - applied,
+    lineAmountsCents: amounts,
+    invalid: tooBig,
+  );
+}
+
+/// Способ оплаты кассы → вид оплаты для «ПАЙК»: банковские способы — `card`.
+String posPayKindOf(String method) {
+  if (method == 'cash') return 'cash';
+  if (method == 'mixed') return 'mixed';
+  return 'card';
+}
+
+class PosPayParts {
+  const PosPayParts({
+    required this.totalCents,
+    required this.paykCents,
+    required this.moneyCents,
+    required this.cashCents,
+    required this.cardCents,
+    required this.invalid,
+  });
+
+  final int totalCents;
+  final int paykCents;
+  final int moneyCents;
+  final int cashCents;
+  final int cardCents;
+  final bool invalid;
+
+  double get total => totalCents / 100;
+  double get payk => paykCents / 100;
+  double get money => moneyCents / 100;
+  double get cash => cashCents / 100;
+  double get card => cardCents / 100;
+}
+
+/// Части оплаты чека с «ПАЙК» (в дирамах): деньги = S - B.
+PosPayParts posPayParts({
+  required int totalCents,
+  required int paykCents,
+  required String payKind,
+  int cardCents = 0,
+}) {
+  final total = totalCents < 0 ? 0 : totalCents;
+  final rawPayk = paykCents < 0 ? 0 : paykCents;
+  var invalid = rawPayk > total;
+  final payk = rawPayk > total ? total : rawPayk;
+  final money = total - payk;
+  var cash = money;
+  var card = 0;
+  if (payKind == 'card') {
+    card = money;
+    cash = 0;
+  } else if (payKind == 'mixed') {
+    if (cardCents < 0 || cardCents > money) invalid = true;
+    card = cardCents < 0 ? 0 : (cardCents > money ? money : cardCents);
+    cash = money - card;
+  }
+  return PosPayParts(
+    totalCents: total,
+    paykCents: payk,
+    moneyCents: money,
+    cashCents: cash,
+    cardCents: card,
+    invalid: invalid,
+  );
+}
+
 int _percentOff(int base, double? percent) {
   if (percent == null || percent <= 0 || base <= 0) return 0;
   return divHalfUp(base * toCents(percent), 10000);

@@ -219,7 +219,7 @@ class _StrategyViewState extends State<StrategyView> {
                         children: [
                           Icon(
                             TablerIcons.brain,
-                            size: 13,
+                            size: 14,
                             color: colors.brand,
                           ),
                           const SizedBox(width: 4),
@@ -493,7 +493,7 @@ class _StrategyViewState extends State<StrategyView> {
                   color: colors.brand.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 19, color: colors.brand),
+                child: Icon(icon, size: 20, color: colors.brand),
               ),
               const SizedBox(height: 10),
               Text(
@@ -1024,7 +1024,7 @@ class _StrategySectionScreenState extends State<StrategySectionScreen> {
                         Icon(
                           TablerIcons.target_off,
                           color: colors.textSecondary,
-                          size: 36,
+                          size: 40,
                         ),
                         const SizedBox(height: 8),
                         Text(

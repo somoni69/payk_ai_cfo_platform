@@ -33,10 +33,18 @@ extension _TasksListBuilders on _TasksViewMixin {
     return RefreshIndicator(
       onRefresh: () => _refreshTasks(context),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 96),
+        primary: false,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          6,
+          16,
+          16 + kLiquidNavClearance,
+        ),
         children: [
           // 1. Status Filter Chips Row
           SingleChildScrollView(
+            primary: false,
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
@@ -92,22 +100,18 @@ extension _TasksListBuilders on _TasksViewMixin {
 
           // 2. Task Cards List or Empty State
           if (tasks.isEmpty)
-            Container(
-              margin: const EdgeInsets.only(top: 16),
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: colors.border),
-              ),
-              child: Center(
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: LedgerCard(
+                borderRadius: 12,
+                padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
                       TablerIcons.clipboard_list,
-                      size: 32,
-                      color: colors.textSecondary,
+                      size: LedgerIconSize.empty,
+                      color: colors.textTooltip,
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -115,7 +119,19 @@ extension _TasksListBuilders on _TasksViewMixin {
                       style: textStyles.captionSans.copyWith(
                         color: colors.textSecondary,
                       ),
+                      textAlign: TextAlign.center,
                     ),
+                    if (_hasActiveFilters) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: _clearTaskFilters,
+                        icon: const Icon(
+                          TablerIcons.x,
+                          size: LedgerIconSize.sm,
+                        ),
+                        label: Text(language.translate('tasks_filters_reset')),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -275,22 +291,28 @@ extension _TasksListBuilders on _TasksViewMixin {
       builder: (context, constraints) {
         final layout = context.layout;
         final colWidth = layout.funnelColumnWidth(constraints.maxWidth);
+        final bottomClearance = math.max(
+          layout.funnelBottomPadding,
+          16.0 + kLiquidNavClearance,
+        );
         return RefreshIndicator(
           onRefresh: () => _refreshTasks(context),
           child: ListView(
+            primary: false,
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.zero,
             children: [
               SizedBox(
                 height: constraints.maxHeight,
                 child: ListView.separated(
+                  primary: false,
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
                   padding: EdgeInsets.fromLTRB(
                     16,
                     12,
                     16,
-                    layout.funnelBottomPadding,
+                    bottomClearance,
                   ),
                   itemCount: statuses.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 10),
@@ -455,6 +477,7 @@ class _BoardColumn extends StatelessWidget {
                         ),
                       )
                     : ListView.separated(
+                        primary: false,
                         padding: EdgeInsets.zero,
                         itemCount: tasks.length,
                         separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -519,6 +542,15 @@ class _BoardTaskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final textStyles = context.textStyles;
+    final language = context.watch<LanguageCubit>();
+    final isDone = task.status == TaskStatus.done;
+    final isOverdue = !isDone && task.dueDate.isBefore(DateTime.now());
+    final priorityColor = switch (task.priority) {
+      TaskPriority.urgent => colors.accentRed,
+      TaskPriority.high => colors.accentAmber,
+      TaskPriority.low => colors.accentGreen,
+      TaskPriority.medium => colors.brand,
+    };
 
     final card = Material(
       color: colors.surfaceNested,
@@ -530,33 +562,95 @@ class _BoardTaskCard extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: colors.border),
+            border: Border.all(
+              color: isOverdue
+                  ? colors.accentRed.withValues(alpha: 0.4)
+                  : colors.border,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                task.title,
-                style: textStyles.bodySans.copyWith(
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-              if (task.assigneeName != null &&
-                  task.assigneeName!.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  task.assigneeName!,
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textSecondary,
-                    fontSize: 12.5,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    margin: const EdgeInsets.only(top: 5, right: 8),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: priorityColor,
+                    ),
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+                  Expanded(
+                    child: Text(
+                      task.title,
+                      style: textStyles.bodySans.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (task.assigneeName != null &&
+                      task.assigneeName!.isNotEmpty)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          TablerIcons.user,
+                          size: LedgerIconSize.xs,
+                          color: colors.textSecondary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          task.assigneeName!,
+                          style: textStyles.captionSans.copyWith(
+                            color: colors.textSecondary,
+                            fontSize: 12,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        TablerIcons.calendar,
+                        size: LedgerIconSize.xs,
+                        color: isOverdue
+                            ? colors.accentRed
+                            : colors.textTooltip,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _formatLocalizedCompactDate(language, task.dueDate),
+                        style: textStyles.captionSans.copyWith(
+                          color: isOverdue
+                              ? colors.accentRed
+                              : colors.textTooltip,
+                          fontWeight: isOverdue
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          fontSize: 11.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
               if (canMove) ...[
                 const SizedBox(height: 4),
                 Row(
@@ -566,7 +660,7 @@ class _BoardTaskCard extends StatelessWidget {
                       onPressed: pending ? null : onBack,
                       icon: Icon(
                         TablerIcons.chevron_left,
-                        size: 18,
+                        size: LedgerIconSize.md,
                         color: onBack == null || pending
                             ? colors.textTooltip
                             : colors.textPrimary,
@@ -584,7 +678,7 @@ class _BoardTaskCard extends StatelessWidget {
                       onPressed: pending ? null : onForward,
                       icon: Icon(
                         TablerIcons.chevron_right,
-                        size: 18,
+                        size: LedgerIconSize.md,
                         color: onForward == null || pending
                             ? colors.textTooltip
                             : colors.textPrimary,

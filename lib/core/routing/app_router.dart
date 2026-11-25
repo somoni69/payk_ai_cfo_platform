@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'payk_back.dart';
 import '../../features/auth/bloc/auth_bloc.dart';
 import '../../features/auth/bloc/auth_state.dart';
 import '../../features/auth/domain/app_access.dart';
@@ -34,6 +35,7 @@ import '../../features/system/presentation/backups_screen.dart';
 import '../../features/tasks/presentation/tasks_screen.dart';
 import '../../features/users/presentation/users_screen.dart';
 import '../../features/warehouse/presentation/warehouse_screen.dart';
+import '../../presentation/widgets/payk_logo.dart';
 
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>(
   debugLabel: 'root',
@@ -182,27 +184,30 @@ GoRouter createRouter(
       GoRoute(
         path: '/notifications',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const NotificationsScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: NotificationsScreen()),
       ),
 
       GoRoute(
         path: '/inbox',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const InboxScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: InboxScreen()),
       ),
 
       // Кадры и KPI (Спринт 9.2)
       GoRoute(
         path: '/hr',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const HrScreen(),
+        builder: (context, state) => const PaykHomeBackScope(child: HrScreen()),
       ),
 
       // Сделки и Лиды (Спринт 9.3)
       GoRoute(
         path: '/crm',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const CrmScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: CrmScreen()),
       ),
 
       // Чаты Meta (Facebook / Instagram / WhatsApp) — под правом CRM
@@ -216,89 +221,102 @@ GoRouter createRouter(
       GoRoute(
         path: '/loyalty',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const LoyaltyScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: LoyaltyScreen()),
       ),
 
       // Стратегия What-if и ИИ-Маркетинг (Спринт 9.4)
       GoRoute(
         path: '/strategy',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const StrategyScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: StrategyScreen()),
       ),
 
       // База законов РТ и ИИ-Юрист (Спринт 9.5)
       GoRoute(
         path: '/legal',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const LegalScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: LegalScreen()),
       ),
 
       // AI-Маркетинг и Соцсети (MKT-01 / MKT-06)
       GoRoute(
         path: '/marketing',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const MarketingScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: MarketingScreen()),
       ),
 
       // Внешние интеграции (INT-01 / INT-03)
       GoRoute(
         path: '/integrations',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const IntegrationsScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: IntegrationsScreen()),
       ),
 
       GoRoute(
         path: '/backups',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const BackupsScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: BackupsScreen()),
       ),
 
       // Управление доступом (SYS-02...07)
       GoRoute(
         path: '/users',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const UsersScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: UsersScreen()),
       ),
 
       // Филиалы и точки
       GoRoute(
         path: '/branches',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const BranchesScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: BranchesScreen()),
       ),
 
       // Операционные чек-листы
       GoRoute(
         path: '/checklists',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const ChecklistsScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: ChecklistsScreen()),
       ),
 
       GoRoute(
         path: '/playroom',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const PlayroomScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: PlayroomScreen()),
       ),
 
       // Финансовые операции
       GoRoute(
         path: '/fin-ops',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const FinOpsScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: FinOpsScreen()),
       ),
 
       // Финансовые отчеты
       GoRoute(
         path: '/reports',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const ReportsScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: ReportsScreen()),
       ),
 
       // Аудит решений и безопасность
       GoRoute(
         path: '/audit',
         parentNavigatorKey: _rootNavigatorKey,
-        builder: (context, state) => const AuditScreen(),
+        builder: (context, state) =>
+            const PaykHomeBackScope(child: AuditScreen()),
       ),
 
       // Основная оболочка приложения с BottomNavigationBar (Stateful Navigation)
@@ -370,9 +388,26 @@ class _BootstrapScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Scaffold(
       body: Center(
-        child: SizedBox.square(
-          dimension: 28,
-          child: CircularProgressIndicator(strokeWidth: 2.5),
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 40),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: PaykLogo(
+                  height: 58,
+                  lightAssetPath: 'assets/images/payk_logo_transparent.png',
+                  darkAssetPath: 'assets/images/payk_logo_transparent.png',
+                ),
+              ),
+              SizedBox(height: 24),
+              SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -320,7 +320,14 @@ class _LeadBody extends StatelessWidget {
               : language.translate('leads_lang_ru'),
         ),
         if (lead.ref != null)
-          _Line(language.translate('leads_card_ref'), lead.ref!),
+          _Line(
+            language.translate('leads_card_ref'),
+            lead.isFromApp
+                ? (lead.showcaseTitle != null
+                      ? '${language.translate('leads_from_app')} · ${lead.showcaseTitle}'
+                      : language.translate('leads_from_app'))
+                : lead.ref!,
+          ),
         _Line(
           language.translate('leads_card_created'),
           formatLeadDate(lead.createdAt),

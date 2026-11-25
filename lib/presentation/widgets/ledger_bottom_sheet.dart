@@ -251,7 +251,7 @@ class LedgerBottomSheet extends StatelessWidget {
                   child: Icon(
                     TablerIcons.alert_triangle,
                     color: colors.accentAmber,
-                    size: 36,
+                    size: 40,
                   ),
                 ),
                 const SizedBox(height: 20),

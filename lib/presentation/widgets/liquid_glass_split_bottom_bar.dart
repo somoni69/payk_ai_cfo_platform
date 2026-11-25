@@ -130,6 +130,7 @@ class _LiquidGlassSplitBottomBarState extends State<LiquidGlassSplitBottomBar>
   );
   late final Listenable _frame = Listenable.merge([_lens, _lift]);
 
+  late int _targetIndex = widget.selectedIndex;
   var _dragging = false;
   var _dragVelocity = 0.0;
   double _capsuleWidth = 0;
@@ -139,9 +140,24 @@ class _LiquidGlassSplitBottomBarState extends State<LiquidGlassSplitBottomBar>
   @override
   void didUpdateWidget(LiquidGlassSplitBottomBar old) {
     super.didUpdateWidget(old);
-    final target = widget.selectedIndex.toDouble();
-    if (!_dragging && _lens.value != target && !_lens.isAnimating) {
-      _flyTo(widget.selectedIndex);
+    final count = widget.items.length;
+    final clamped = count == 0 ? 0 : widget.selectedIndex.clamp(0, count - 1);
+    final target = clamped.toDouble();
+    if (old.selectedIndex != widget.selectedIndex && _dragging) {
+      _dragging = false;
+      _dragVelocity = 0;
+      _lift.reverse();
+    }
+    if (_dragging) return;
+    if (_targetIndex != clamped) {
+      _flyTo(clamped, velocity: _lens.velocity);
+      if (!_reduceMotion) {
+        _lift.forward().whenCompleteOrCancel(() {
+          if (!_dragging && mounted) _lift.reverse();
+        });
+      }
+    } else if (!_lens.isAnimating && (_lens.value - target).abs() > 0.001) {
+      _flyTo(clamped);
     }
   }
 
@@ -153,6 +169,7 @@ class _LiquidGlassSplitBottomBarState extends State<LiquidGlassSplitBottomBar>
   }
 
   void _flyTo(int index, {double velocity = 0}) {
+    _targetIndex = index;
     final target = index.toDouble();
     if (_reduceMotion) {
       _lens.value = target;
@@ -505,7 +522,7 @@ class _LiquidGlassSplitBottomBarState extends State<LiquidGlassSplitBottomBar>
           child: IconButton(
             tooltip: action.tooltip,
             onPressed: action.onPressed,
-            icon: Icon(action.icon, color: colors.brand, size: 26),
+            icon: Icon(action.icon, color: colors.brand, size: 24),
           ),
         ),
       ),

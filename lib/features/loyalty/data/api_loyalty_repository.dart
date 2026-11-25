@@ -61,13 +61,59 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
       }, fallback: ErrorKeys.saveFailed);
 
   @override
+  Future<void> saveConfig({
+    required Map<String, dynamic> payload,
+    String? effectiveFrom,
+    String? note,
+  }) => _call(() async {
+    await _dio.post<dynamic>(
+      '/loyalty/config',
+      data: {
+        'payload': payload,
+        if (effectiveFrom != null && effectiveFrom.isNotEmpty)
+          'effective_from': effectiveFrom,
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      },
+    );
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<List<LoyaltyConfigVersion>> configVersions() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/config/versions');
+    final data = response.data;
+    if (data is! List) return const [];
+    return [
+      for (final item in data)
+        if (item is Map)
+          LoyaltyConfigVersion.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<void> rollbackConfig(int versionId, {String? note}) => _call(() async {
+    await _dio.post<dynamic>(
+      '/loyalty/config/versions/$versionId/rollback',
+      data: {if (note != null && note.trim().isNotEmpty) 'note': note.trim()},
+    );
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
   Future<LoyaltyTerminal> createTerminal({
     required String name,
     required String formatCode,
+    String? onecRegister,
+    int? posRegisterId,
   }) => _call(() async {
     final response = await _dio.post<dynamic>(
       '/loyalty/terminals',
-      data: {'name': name.trim(), 'format_code': formatCode},
+      data: {
+        'name': name.trim(),
+        'format_code': formatCode,
+        if (onecRegister != null && onecRegister.isNotEmpty)
+          'onec_register': onecRegister,
+        if (posRegisterId != null && posRegisterId > 0)
+          'pos_register_id': posRegisterId,
+      },
     );
     return LoyaltyTerminal.fromJson(_map(response.data));
   }, fallback: ErrorKeys.saveFailed);
@@ -79,6 +125,8 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
     String? formatCode,
     bool? isActive,
     bool? coinEnabled,
+    String? onecRegister,
+    int? posRegisterId,
   }) => _call(() async {
     final response = await _dio.patch<dynamic>(
       '/loyalty/terminals/$id',
@@ -87,10 +135,32 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
         if (formatCode != null) 'format_code': formatCode,
         if (isActive != null) 'is_active': isActive,
         if (coinEnabled != null) 'coin_enabled': coinEnabled,
+        if (onecRegister != null) 'onec_register': onecRegister,
+        if (posRegisterId != null) 'pos_register_id': posRegisterId,
       },
     );
     return LoyaltyTerminal.fromJson(_map(response.data));
   }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<List<String>> onecRegisters() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/onec/registers');
+    final data = response.data;
+    if (data is! List) return const [];
+    return [for (final item in data) '$item'];
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<List<PosRegisterLite>> posRegisters() => _call(() async {
+    final response = await _dio.get<dynamic>('/cash/registers');
+    final data = response.data;
+    if (data is! List) return const [];
+    return [
+      for (final item in data)
+        if (item is Map)
+          PosRegisterLite.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }, fallback: ErrorKeys.loadFailed);
 
   @override
   Future<LoyaltyPosState> identify({
@@ -138,6 +208,14 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
   Future<LoyaltyPosState> suggestCoin(int id) => _call(() async {
     final response = await _dio.post<dynamic>(
       '/loyalty/pos/previews/$id/suggest-coin10',
+    );
+    return LoyaltyPosState.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<LoyaltyPosState> suggestRound(int id) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/pos/previews/$id/suggest-round',
     );
     return LoyaltyPosState.fromJson(_map(response.data));
   }, fallback: ErrorKeys.saveFailed);
@@ -267,6 +345,53 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
   }, fallback: ErrorKeys.loadFailed);
 
   @override
+  Future<LoyaltyMember?> memberByClient(int clientId) => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/by-client/$clientId');
+    final raw = _map(response.data)['member'];
+    if (raw is! Map) return null;
+    return LoyaltyMember.fromJson(Map<String, dynamic>.from(raw));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyMember> updateMember(
+    int id, {
+    String? birthDate,
+    String? reason,
+    String? country,
+    bool? isStaff,
+  }) => _call(() async {
+    final response = await _dio.patch<dynamic>(
+      '/loyalty/members/$id',
+      data: {
+        if (birthDate != null && birthDate.isNotEmpty) 'birth_date': birthDate,
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+        if (country != null && country.trim().isNotEmpty)
+          'country': country.trim(),
+        if (isStaff != null) 'is_staff': isStaff,
+      },
+    );
+    return LoyaltyMember.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<LoyaltyMember> saveMemberSizes(
+    int id, {
+    String? shoeSize,
+    String? pantsSize,
+    String? topSize,
+  }) => _call(() async {
+    final response = await _dio.patch<dynamic>(
+      '/loyalty/members/$id/sizes',
+      data: {
+        'shoe_size': shoeSize ?? '',
+        'pants_size': pantsSize ?? '',
+        'top_size': topSize ?? '',
+      },
+    );
+    return LoyaltyMember.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
   Future<double> adjustMember(
     int id, {
     required String amount,
@@ -290,6 +415,82 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
       data: {'action': action, 'reason': reason.trim()},
     );
   }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<LoyaltySegmentCard> memberSegment(int id) => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/members/$id/segment');
+    return LoyaltySegmentCard.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<MemberPurchasesPage> memberPurchases(
+    int id, {
+    String? q,
+    String? fmt,
+    int? beforeId,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/members/$id/purchases',
+      queryParameters: {
+        if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+        if (fmt != null && fmt.isNotEmpty) 'fmt': fmt,
+        if (beforeId != null) 'before_id': beforeId,
+      },
+    );
+    return MemberPurchasesPage.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<MemberAbc> memberAbc(
+    int id, {
+    int window = 90,
+    String by = 'product',
+    String metric = 'amount',
+    bool includeExcluded = false,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/members/$id/abc',
+      queryParameters: {
+        'window': window,
+        'by': by,
+        'metric': metric,
+        'include_excluded': includeExcluded ? 'true' : 'false',
+      },
+    );
+    return MemberAbc.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<void> sendTestMessage(int memberId) => _call(() async {
+    await _dio.post<dynamic>('/loyalty/members/$memberId/test-message');
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<List<LoyaltyProductHit>> searchProducts(String q) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/products/search',
+      queryParameters: {'q': q.trim()},
+    );
+    final raw = response.data is Map ? response.data['items'] : response.data;
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          LoyaltyProductHit.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<List<LoyaltyProductGroup>> productGroups() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/product-groups');
+    final raw = response.data is Map ? response.data['items'] : response.data;
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          LoyaltyProductGroup.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }, fallback: ErrorKeys.loadFailed);
 
   @override
   Future<List<LoyaltyBirthday>> birthdays({int days = 30, int? status}) =>
@@ -330,24 +531,20 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
   }, fallback: ErrorKeys.loadFailed);
 
   @override
-  Future<LoyaltyDashboard> dashboard() => _call(() async {
-    final response = await _dio.get<dynamic>('/loyalty/reports/dashboard');
-    return LoyaltyDashboard.fromJson(_map(response.data));
-  }, fallback: ErrorKeys.loadFailed);
-
-  @override
-  Future<List<IdentifiedSlice>> identified() => _call(() async {
-    final response = await _dio.get<dynamic>('/loyalty/reports/identified');
-    final byFormat = jsonMap(_map(response.data)['by_format']);
+  Future<List<LoyaltyBroadcastRow>> broadcasts() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/broadcasts');
+    final raw = response.data is Map ? response.data['items'] : response.data;
+    if (raw is! List) return const [];
     return [
-      for (final entry in byFormat.entries)
-        IdentifiedSlice.fromJson(jsonMap(entry.value), entry.key),
+      for (final item in raw)
+        if (item is Map)
+          LoyaltyBroadcastRow.fromJson(Map<String, dynamic>.from(item)),
     ];
   }, fallback: ErrorKeys.loadFailed);
 
   @override
   Future<BroadcastPreview> previewBroadcast({
-    required Map<String, String> filters,
+    required Map<String, dynamic> filters,
     required String textTj,
     required String textRu,
   }) => _call(() async {
@@ -364,7 +561,7 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
 
   @override
   Future<void> sendBroadcast({
-    required Map<String, String> filters,
+    required Map<String, dynamic> filters,
     required String textTj,
     required String textRu,
     required String clientKey,
@@ -378,5 +575,485 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
         'client_key': clientKey,
       },
     );
+  }, fallback: ErrorKeys.saveFailed);
+
+  // ---------------------------------------------------------------- акции по размерам
+
+  @override
+  Future<SizeOffersPage> sizeOffers({
+    required String status,
+    int? beforeId,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/size-offers',
+      queryParameters: {
+        'status': status,
+        'limit': 50,
+        if (beforeId != null) 'before_id': beforeId,
+      },
+    );
+    return SizeOffersPage.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<SizeOfferDetail> sizeOffer(int id) => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/size-offers/$id');
+    return SizeOfferDetail.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<int> previewSizeOffer({
+    required String category,
+    required List<String> targetSizes,
+  }) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/size-offers/preview',
+      data: {'category': category, 'target_sizes': targetSizes},
+    );
+    return jsonInt(_map(response.data)['matched_clients_count']);
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<SizeOfferCreateResult> createSizeOffer({
+    required List<int> fileBytes,
+    required String fileName,
+    required String type,
+    required String category,
+    required List<String> targetSizes,
+    required String title,
+    required String description,
+    required String originalPrice,
+    required String discountPrice,
+    required int validHours,
+    required String requestId,
+  }) => _call(() async {
+    final form = FormData.fromMap({
+      'file': MultipartFile.fromBytes(fileBytes, filename: fileName),
+      'type': type,
+      'category': category,
+      'target_sizes': targetSizes.join(','),
+      'title': title.trim(),
+      'description': description.trim(),
+      'original_price': originalPrice,
+      'discount_price': discountPrice,
+      'valid_hours': '$validHours',
+      'request_id': requestId,
+    });
+    final response = await _dio.post<dynamic>(
+      '/loyalty/size-offers',
+      data: form,
+      options: Options(receiveTimeout: const Duration(seconds: 120)),
+    );
+    return SizeOfferCreateResult.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<void> soldOutSizeOffer(int id) => _call(() async {
+    await _dio.post<dynamic>('/loyalty/size-offers/$id/sold-out');
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<OfferCodeView> fetchOfferCode(String code) => _call(() async {
+    final encoded = Uri.encodeComponent(code);
+    final response = await _dio.get<dynamic>(
+      '/loyalty/size-offers/code/$encoded',
+    );
+    return OfferCodeView.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<OfferCodeView> issueOfferCode(String code) => _call(() async {
+    final encoded = Uri.encodeComponent(code);
+    final response = await _dio.post<dynamic>(
+      '/loyalty/size-offers/code/$encoded/issue',
+    );
+    return OfferCodeView.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  // ---------------------------------------------------------------- розыгрыши
+
+  @override
+  Future<List<RaffleRow>> raffles() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/raffles');
+    final data = response.data;
+    if (data is! List) return const [];
+    return [
+      for (final item in data)
+        if (item is Map) RaffleRow.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<RaffleDetail> raffle(int id) => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/raffles/$id');
+    return RaffleDetail.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<RaffleDetail> createRaffle(RaffleInput input) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/raffles',
+      data: input.toJson(),
+    );
+    return RaffleDetail.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<RaffleDetail> updateRaffle(int id, Map<String, dynamic> input) =>
+      _call(() async {
+        final response = await _dio.patch<dynamic>(
+          '/loyalty/raffles/$id',
+          data: input,
+        );
+        return RaffleDetail.fromJson(_map(response.data));
+      }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<void> deleteRaffle(int id) => _call(() async {
+    await _dio.delete<dynamic>('/loyalty/raffles/$id');
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<RaffleDetail> drawRaffle(int id) => _call(() async {
+    final response = await _dio.post<dynamic>('/loyalty/raffles/$id/draw');
+    return RaffleDetail.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<RaffleCodesPage> raffleCodes(
+    int id, {
+    String? q,
+    String? state,
+    int? beforeId,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/raffles/$id/codes',
+      queryParameters: {
+        'limit': 50,
+        if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+        if (state != null && state.isNotEmpty) 'state': state,
+        if (beforeId != null) 'before_id': beforeId,
+      },
+    );
+    return RaffleCodesPage.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  // ---------------------------------------------------------------- обращения
+
+  @override
+  Future<LoyaltyClaimsPage> claims({String status = 'open', int page = 1}) =>
+      _call(() async {
+        final response = await _dio.get<dynamic>(
+          '/loyalty/claims',
+          queryParameters: {'status': status, 'page': page, 'size': 20},
+        );
+        return LoyaltyClaimsPage.fromJson(_map(response.data));
+      }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyClaimDetail> claim(int id) => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/claims/$id');
+    return LoyaltyClaimDetail.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyClaimRow> answerClaim(
+    int id, {
+    required String decision,
+    required String text,
+    required bool reverse,
+  }) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/claims/$id/answer',
+      data: {'decision': decision, 'text': text.trim(), 'reverse': reverse},
+    );
+    return LoyaltyClaimRow.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  // ---------------------------------------------------------------- 1С подключения, API и журнал
+
+  @override
+  Future<Map<String, OnecConnection>> onecConnections() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/onec/connections');
+    final map = _map(response.data);
+    return {
+      for (final e in map.entries)
+        if (e.value is Map)
+          e.key: OnecConnection.fromJson(
+            Map<String, dynamic>.from(e.value as Map),
+          ),
+    };
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<OnecConnection> saveOnecConnection(
+    String fmt, {
+    required String url,
+    required String login,
+    String? password,
+  }) => _call(() async {
+    final response = await _dio.put<dynamic>(
+      '/loyalty/onec/connections/$fmt',
+      data: {'url': url.trim(), 'login': login.trim(), 'password': password},
+    );
+    return OnecConnection.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<void> resetOnecConnection(String fmt) => _call(() async {
+    await _dio.delete<dynamic>('/loyalty/onec/connections/$fmt');
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<OnecCheckResult> checkOnecConnection(String fmt) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/onec/connections/$fmt/check',
+      options: Options(receiveTimeout: const Duration(seconds: 75)),
+    );
+    return OnecCheckResult.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<OnecApiState> onecApi() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/onec-api');
+    return OnecApiState.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<OnecApiKey> createOnecApiKey(String name) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/onec-api/keys',
+      data: {'name': name.trim()},
+    );
+    return OnecApiKey.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<OnecApiKey> revokeOnecApiKey(int id) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/onec-api/keys/$id/revoke',
+    );
+    return OnecApiKey.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<OnecApiState> addOnecApiPoint({
+    required String organization,
+    required String shop,
+    int? terminalId,
+  }) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/onec-api/points',
+      data: {
+        'organization': organization.trim(),
+        'shop': shop.trim(),
+        'terminal_id': terminalId,
+      },
+    );
+    return OnecApiState.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<OnecApiState> bindOnecApiPoint(int id, int? terminalId) =>
+      _call(() async {
+        final response = await _dio.patch<dynamic>(
+          '/loyalty/onec-api/points/$id',
+          data: {'terminal_id': terminalId},
+        );
+        return OnecApiState.fromJson(_map(response.data));
+      }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<OnecApiState> deleteOnecApiPoint(int id) => _call(() async {
+    final response = await _dio.delete<dynamic>('/loyalty/onec-api/points/$id');
+    return OnecApiState.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<OnecLogPage> onecLog({
+    String? q,
+    String? method,
+    bool errors = false,
+    int? beforeId,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/onec-api/log',
+      queryParameters: {
+        'limit': 50,
+        if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+        if (method != null && method.isNotEmpty) 'method': method,
+        if (errors) 'errors': true,
+        if (beforeId != null) 'before_id': beforeId,
+      },
+    );
+    return OnecLogPage.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<OnecLogEntryFull> onecLogEntry(int id) => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/onec-api/log/$id');
+    return OnecLogEntryFull.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  // ---------------------------------------------------------------- отчёты и финансы
+
+  @override
+  Future<LoyaltyDashboard> dashboard({String? from, String? to}) =>
+      _call(() async {
+        final response = await _dio.get<dynamic>(
+          '/loyalty/reports/dashboard',
+          queryParameters: {
+            if (from != null && from.isNotEmpty) 'from': from,
+            if (to != null && to.isNotEmpty) 'to': to,
+          },
+        );
+        return LoyaltyDashboard.fromJson(_map(response.data));
+      }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<List<IdentifiedSlice>> identified({String? from, String? to}) =>
+      _call(() async {
+        final response = await _dio.get<dynamic>(
+          '/loyalty/reports/identified',
+          queryParameters: {
+            if (from != null && from.isNotEmpty) 'from': from,
+            if (to != null && to.isNotEmpty) 'to': to,
+          },
+        );
+        final byFormat = jsonMap(_map(response.data)['by_format']);
+        return [
+          for (final entry in byFormat.entries)
+            IdentifiedSlice.fromJson(jsonMap(entry.value), entry.key),
+        ];
+      }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyFinanceSummary> financeSummary() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/reports/finance');
+    return LoyaltyFinanceSummary.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyGiftsReport> giftsReport({String? from, String? to}) =>
+      _call(() async {
+        final response = await _dio.get<dynamic>(
+          '/loyalty/reports/gifts',
+          queryParameters: {
+            if (from != null && from.isNotEmpty) 'from': from,
+            if (to != null && to.isNotEmpty) 'to': to,
+          },
+        );
+        return LoyaltyGiftsReport.fromJson(_map(response.data));
+      }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<ProductsReport> productsReport({
+    required String dFrom,
+    required String dTo,
+    String by = 'product',
+    String metric = 'amount',
+    int? status,
+    String? fmt,
+    int limit = 100,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/reports/products',
+      queryParameters: {
+        'd_from': dFrom,
+        'd_to': dTo,
+        'by': by,
+        'metric': metric,
+        'limit': limit,
+        if (status != null) 'status': status,
+        if (fmt != null && fmt.isNotEmpty) 'fmt': fmt,
+      },
+    );
+    return ProductsReport.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<List<PairRow>> pairsReport({
+    required String dFrom,
+    required String dTo,
+    String? fmt,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/reports/pairs',
+      queryParameters: {
+        'd_from': dFrom,
+        'd_to': dTo,
+        'limit': 50,
+        if (fmt != null && fmt.isNotEmpty) 'fmt': fmt,
+      },
+    );
+    final data = response.data;
+    if (data is! List) return const [];
+    return [
+      for (final item in data)
+        if (item is Map) PairRow.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<ItemsQuality> itemsQualityReport({String? from, String? to}) =>
+      _call(() async {
+        final response = await _dio.get<dynamic>(
+          '/loyalty/reports/items',
+          queryParameters: {
+            if (from != null && from.isNotEmpty) 'from': from,
+            if (to != null && to.isNotEmpty) 'to': to,
+          },
+        );
+        return ItemsQuality.fromJson(_map(response.data));
+      }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyCostReport> costReport({String? day}) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/reports/cost',
+      queryParameters: {if (day != null && day.isNotEmpty) 'day': day},
+    );
+    return LoyaltyCostReport.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyDebtsReport> debtsReport() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/reports/debts');
+    return LoyaltyDebtsReport.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltySuspiciousReport> suspiciousReport({
+    String? from,
+    String? to,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/reports/suspicious',
+      queryParameters: {
+        if (from != null && from.isNotEmpty) 'from': from,
+        if (to != null && to.isNotEmpty) 'to': to,
+      },
+    );
+    return LoyaltySuspiciousReport.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyOnecChecksReport> onecChecksReport(String day) =>
+      _call(() async {
+        final response = await _dio.get<dynamic>(
+          '/loyalty/reports/onec/checks',
+          queryParameters: {'day': day},
+        );
+        return LoyaltyOnecChecksReport.fromJson(_map(response.data));
+      }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<LoyaltyOnecChecksReport> syncOnecChecks(String day) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/reports/onec/checks/sync',
+      queryParameters: {'day': day},
+      options: Options(receiveTimeout: const Duration(seconds: 75)),
+    );
+    return LoyaltyOnecChecksReport.fromJson(_map(response.data));
   }, fallback: ErrorKeys.saveFailed);
 }

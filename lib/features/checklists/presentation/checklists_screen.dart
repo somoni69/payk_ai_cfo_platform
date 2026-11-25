@@ -190,7 +190,7 @@ class _ChecklistsViewState extends State<ChecklistsView> {
                             overallProgress >= 1.0
                                 ? TablerIcons.circle_check
                                 : TablerIcons.list_check,
-                            size: 13,
+                            size: 14,
                             color: overallProgress >= 1.0
                                 ? colors.accentGreen
                                 : colors.brand,
@@ -531,7 +531,7 @@ class _ChecklistsViewState extends State<ChecklistsView> {
                   color: colors.brand.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 19, color: colors.brand),
+                child: Icon(icon, size: 20, color: colors.brand),
               ),
               const SizedBox(height: 10),
               Text(

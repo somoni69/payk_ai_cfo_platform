@@ -94,7 +94,7 @@ class UnifiedTaskCard extends StatelessWidget {
                         padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
                         child: Icon(
                           TablerIcons.clock_hour_4,
-                          size: 22,
+                          size: LedgerIconSize.nav,
                           color: colors.accentAmber,
                         ),
                       )
@@ -148,6 +148,16 @@ class UnifiedTaskCard extends StatelessWidget {
                                       alpha: 0.12,
                                     ),
                                     textColor: colors.accentGreen,
+                                  )
+                                else if (isSubmitted && !isPersonal)
+                                  _buildBadge(
+                                    text: language.translate(
+                                      TaskStatus.review.localizationKey,
+                                    ),
+                                    bgColor: colors.accentAmber.withValues(
+                                      alpha: 0.12,
+                                    ),
+                                    textColor: colors.accentAmber,
                                   )
                                 else
                                   _buildBadge(
@@ -298,7 +308,7 @@ class UnifiedTaskCard extends StatelessWidget {
                                   children: [
                                     Icon(
                                       TablerIcons.alert_triangle,
-                                      size: 14,
+                                      size: LedgerIconSize.xs,
                                       color: colors.accentRed,
                                     ),
                                     const SizedBox(width: 6),
@@ -368,7 +378,7 @@ class UnifiedTaskCard extends StatelessWidget {
           Expanded(
             child: ElevatedButton.icon(
               onPressed: onAccept,
-              icon: const Icon(TablerIcons.check),
+              icon: const Icon(TablerIcons.check, size: LedgerIconSize.md),
               label: Text(language.translate('tasks_action_accept_receipt')),
             ),
           ),
@@ -386,7 +396,7 @@ class UnifiedTaskCard extends StatelessWidget {
           Expanded(
             child: OutlinedButton.icon(
               onPressed: onSubmit,
-              icon: const Icon(TablerIcons.send),
+              icon: const Icon(TablerIcons.send, size: LedgerIconSize.md),
               label: Text(language.translate('tasks_action_submit_review')),
             ),
           ),
@@ -403,9 +413,12 @@ class UnifiedTaskCard extends StatelessWidget {
               onPressed: onApprove,
               style: ElevatedButton.styleFrom(
                 backgroundColor: colors.accentGreen,
-                foregroundColor: colors.surface,
+                foregroundColor: colors.onBrand,
               ),
-              icon: const Icon(TablerIcons.circle_check),
+              icon: const Icon(
+                TablerIcons.circle_check,
+                size: LedgerIconSize.md,
+              ),
               label: Text(language.translate('tasks_action_approve')),
             ),
           ),
@@ -417,7 +430,10 @@ class UnifiedTaskCard extends StatelessWidget {
                 foregroundColor: colors.accentRed,
                 side: BorderSide(color: colors.accentRed),
               ),
-              icon: const Icon(TablerIcons.arrow_back_up),
+              icon: const Icon(
+                TablerIcons.arrow_back_up,
+                size: LedgerIconSize.md,
+              ),
               label: Text(language.translate('tasks_action_rework')),
             ),
           ),
@@ -448,17 +464,19 @@ class UnifiedTaskCard extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 12, color: textColor),
+          Icon(icon, size: LedgerIconSize.xs, color: textColor),
           const SizedBox(width: 4),
-          Text(
-            label,
-            style: textStyles.captionSans.copyWith(
-              color: textColor,
-              fontWeight: isBold ? FontWeight.w600 : FontWeight.w500,
-              fontSize: 11.5,
+          Flexible(
+            child: Text(
+              label,
+              style: textStyles.captionSans.copyWith(
+                color: textColor,
+                fontWeight: isBold ? FontWeight.w600 : FontWeight.w500,
+                fontSize: 11.5,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
         ],
       ),

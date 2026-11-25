@@ -33,6 +33,7 @@ import 'package:payk_ai_cfo_platform/core/network/api_client.dart';
 import 'package:payk_ai_cfo_platform/features/permissions/cubit/permissions_cubit.dart';
 import 'package:payk_ai_cfo_platform/features/permissions/data/api_permissions_repository.dart';
 import 'package:payk_ai_cfo_platform/firebase_options.dart';
+import 'package:payk_ai_cfo_platform/presentation/widgets/payk_logo.dart';
 
 void main() {
   runZonedGuarded(
@@ -104,18 +105,20 @@ class _PrivacyShield extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return AbsorbPointer(
       child: ColoredBox(
         color: Theme.of(context).scaffoldBackgroundColor,
-        child: Center(
-          child: Image.asset(
-            isDark
-                ? 'assets/images/payk_white_badge.png'
-                : 'assets/images/payk_logo.png',
-            width: 96,
-            cacheWidth: 192,
-            semanticLabel: 'PAYK',
+        child: const Center(
+          child: Padding(
+            padding: EdgeInsets.symmetric(horizontal: 40),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: PaykLogo(
+                height: 58,
+                lightAssetPath: 'assets/images/payk_logo_transparent.png',
+                darkAssetPath: 'assets/images/payk_logo_transparent.png',
+              ),
+            ),
           ),
         ),
       ),

@@ -227,7 +227,7 @@ class _MarketingViewState extends State<MarketingView> {
                         children: [
                           Icon(
                             TablerIcons.sparkles,
-                            size: 13,
+                            size: 14,
                             color: colors.brand,
                           ),
                           const SizedBox(width: 4),
@@ -539,7 +539,7 @@ class _MarketingViewState extends State<MarketingView> {
                         child: Icon(
                           TablerIcons.speakerphone,
                           color: colors.brand,
-                          size: 19,
+                          size: 20,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -648,7 +648,7 @@ class _MarketingViewState extends State<MarketingView> {
                   color: colors.brand.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Icon(icon, size: 19, color: colors.brand),
+                child: Icon(icon, size: 20, color: colors.brand),
               ),
               const SizedBox(height: 10),
               Text(

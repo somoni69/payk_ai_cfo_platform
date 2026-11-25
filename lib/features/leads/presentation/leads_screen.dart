@@ -504,6 +504,16 @@ class _LeadCard extends StatelessWidget {
                   ],
                 ],
               ),
+              if (row.isFromApp)
+                Text(
+                  row.showcaseTitle != null
+                      ? '${language.translate('leads_from_app')} · ${row.showcaseTitle}'
+                      : language.translate('leads_from_app'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.brand,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               if (row.wantsContact)
                 Text(
                   language.translate('leads_wants_contact'),

@@ -203,7 +203,7 @@ class BranchesView extends StatelessWidget {
                                         children: [
                                           Icon(
                                             TablerIcons.map_pin,
-                                            size: 13,
+                                            size: 14,
                                             color: colors.textTooltip,
                                           ),
                                           const SizedBox(width: 4),
@@ -269,7 +269,7 @@ class BranchesView extends StatelessWidget {
                                   children: [
                                     Icon(
                                       TablerIcons.phone,
-                                      size: 13,
+                                      size: 14,
                                       color: colors.textTooltip,
                                     ),
                                     const SizedBox(width: 4),

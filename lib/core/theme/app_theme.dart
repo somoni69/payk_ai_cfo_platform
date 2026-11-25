@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'app_colors.dart';
 import 'app_text_styles.dart';
 import 'ledger_buttons.dart';
+import 'ledger_layout.dart';
 
 /// Тема оформления Ledger для Flutter (design_language.md).
 /// - Нет мягких теней (блоки — 1px [LedgerColors.border])
@@ -21,14 +22,26 @@ class LedgerTheme {
       scaffoldBackgroundColor: colors.background,
       materialTapTargetSize: MaterialTapTargetSize.padded,
 
+      // Единый базовый размер иконок across all screens
+      iconTheme: IconThemeData(
+        color: colors.textSecondary,
+        size: LedgerIconSize.lg,
+      ),
+
       // Настройка AppBar
       appBarTheme: AppBarTheme(
         backgroundColor: colors.surface,
         foregroundColor: colors.textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
-        iconTheme: IconThemeData(color: colors.brand),
-        actionsIconTheme: IconThemeData(color: colors.brand),
+        iconTheme: IconThemeData(
+          color: colors.brand,
+          size: LedgerIconSize.lg,
+        ),
+        actionsIconTheme: IconThemeData(
+          color: colors.brand,
+          size: LedgerIconSize.lg,
+        ),
         titleTextStyle: textStyles.h1Sans.copyWith(color: colors.textPrimary),
       ),
 
@@ -115,6 +128,7 @@ class LedgerTheme {
       iconButtonTheme: IconButtonThemeData(
         style: IconButton.styleFrom(
           foregroundColor: colors.brand,
+          iconSize: LedgerIconSize.lg,
           minimumSize: const Size.square(48),
           tapTargetSize: MaterialTapTargetSize.padded,
         ),

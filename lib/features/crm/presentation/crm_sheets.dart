@@ -18,6 +18,7 @@ import '../bloc/crm_bloc.dart';
 import '../bloc/crm_event.dart';
 import '../bloc/crm_state.dart';
 import '../domain/crm_models.dart';
+import '../../loyalty/presentation/loyalty_widgets.dart';
 import 'crm_labels.dart';
 
 Future<void> showCrmClientForm(
@@ -964,6 +965,8 @@ Future<void> showCrmClientDetail(BuildContext context, CrmClient client) async {
                       ],
                     ),
                   ),
+                  if (int.tryParse(detail.id) case final clientIntId?)
+                    LoyaltyClientBlock(clientId: clientIntId),
                   const SizedBox(height: 12),
                   if (canWrite) ...[
                     Row(

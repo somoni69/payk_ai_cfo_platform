@@ -799,7 +799,7 @@ class _ReportsViewState extends State<ReportsView> {
                       children: [
                         Icon(
                           TablerIcons.report_analytics,
-                          size: 32,
+                          size: 40,
                           color: colors.textTooltip,
                         ),
                         const SizedBox(height: 8),

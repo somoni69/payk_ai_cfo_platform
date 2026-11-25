@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_date_time_format.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/user_facing_error.dart';
+import '../../../core/routing/payk_back.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../../../core/theme/theme_extensions.dart';
@@ -357,12 +359,17 @@ class _MetaScreenViewState extends State<_MetaScreenView> {
       },
       builder: (context, state) {
         final selected = state.selectedThread;
+        final canPopRoute = selected == null && GoRouter.of(context).canPop();
 
         return PopScope(
-          canPop: selected == null,
+          canPop: canPopRoute,
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
-            context.read<MetaCubit>().selectThread(null);
+            if (selected != null) {
+              context.read<MetaCubit>().selectThread(null);
+              return;
+            }
+            paykBack(context, fallback: resolveHomeFallback(context));
           },
           child: Scaffold(
             backgroundColor: colors.background,

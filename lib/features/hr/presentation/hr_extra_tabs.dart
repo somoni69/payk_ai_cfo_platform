@@ -139,7 +139,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                     border: Border.all(color: colors.border),
                   ),
                   alignment: Alignment.center,
-                  child: Icon(icon, size: 28, color: colors.textSecondary),
+                  child: Icon(icon, size: 24, color: colors.textSecondary),
                 ),
                 const SizedBox(height: 16),
                 Text(
@@ -1067,7 +1067,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                           children: [
                             Icon(
                               TablerIcons.user_plus,
-                              size: 15,
+                              size: 16,
                               color: colors.accentGreen,
                             ),
                             const SizedBox(width: 4),
@@ -1109,7 +1109,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                           children: [
                             Icon(
                               TablerIcons.user_minus,
-                              size: 15,
+                              size: 16,
                               color: colors.accentRed,
                             ),
                             const SizedBox(width: 4),
@@ -1151,7 +1151,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                           children: [
                             Icon(
                               TablerIcons.arrows_exchange,
-                              size: 15,
+                              size: 16,
                               color: colors.brand,
                             ),
                             const SizedBox(width: 4),
@@ -2316,7 +2316,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                     children: [
                       Icon(
                         TablerIcons.folder_off,
-                        size: 36,
+                        size: 40,
                         color: colors.textSecondary,
                       ),
                       const SizedBox(height: 8),
@@ -2847,7 +2847,7 @@ class _StaffTabWidgetState extends State<_StaffTabWidget> {
                   children: [
                     Icon(
                       TablerIcons.phone,
-                      size: 13,
+                      size: 14,
                       color: colors.textSecondary,
                     ),
                     const SizedBox(width: 4),
@@ -3047,7 +3047,7 @@ class _KpiTabWidgetState extends State<_KpiTabWidget> {
                     alignment: Alignment.center,
                     child: Icon(
                       TablerIcons.target_arrow,
-                      size: 28,
+                      size: 24,
                       color: colors.textSecondary,
                     ),
                   ),
@@ -3161,14 +3161,14 @@ class _KpiTabWidgetState extends State<_KpiTabWidget> {
                   ),
                   if (widget.canManage) ...[
                     IconButton(
-                      icon: const Icon(TablerIcons.pencil, size: 17),
+                      icon: const Icon(TablerIcons.pencil, size: 16),
                       onPressed: () => widget.onEditKpi(context, kpi),
                       tooltip: locale.translate('common_edit'),
                     ),
                     IconButton(
                       icon: Icon(
                         TablerIcons.trash,
-                        size: 17,
+                        size: 16,
                         color: colors.accentRed,
                       ),
                       onPressed: () => context.read<HrBloc>().add(
@@ -3246,7 +3246,7 @@ class _KpiTabWidgetState extends State<_KpiTabWidget> {
                     alignment: Alignment.center,
                     child: Icon(
                       TablerIcons.sparkles,
-                      size: 28,
+                      size: 24,
                       color: colors.textSecondary,
                     ),
                   ),

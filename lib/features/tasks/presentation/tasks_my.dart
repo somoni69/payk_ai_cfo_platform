@@ -11,7 +11,11 @@ extension _TasksMyTab on _TasksViewMixin {
     return auth is AuthAuthenticated && auth.role == UserRole.director;
   }
 
-  Widget _buildMyTasksTab(BuildContext context, TasksLoaded state) {
+  Widget _buildMyTasksTab(
+    BuildContext context,
+    TasksLoaded state, {
+    bool embedded = false,
+  }) {
     final colors = context.colors;
     final textStyles = context.textStyles;
     final language = context.watch<LanguageCubit>();
@@ -21,20 +25,155 @@ extension _TasksMyTab on _TasksViewMixin {
       return const TasksMyShimmer();
     }
 
-    final personal = state.myTasks.where((t) => t.isPersonal).toList();
-    // Assigned team queue — acceptance cycle.
-    final assigned = state.assignedToMe;
-    // Non-personal items from /tasks/my that are not in assigned list (authored by me).
-    final assignedIds = assigned.map((t) => t.id).toSet();
-    final mineOther = state.myTasks
+    final now = DateTime.now();
+    final allPersonal = state.myTasks.where((t) => t.isPersonal).toList();
+    final allAssigned = state.assignedToMe;
+    final assignedIds = allAssigned.map((t) => t.id).toSet();
+    final allMineOther = state.myTasks
         .where((t) => !t.isPersonal && !assignedIds.contains(t.id))
         .toList();
+
+    final personal = _getFilteredTasks(allPersonal, applyProjectFilter: false);
+    final assigned = _getFilteredTasks(allAssigned, applyProjectFilter: false);
+    final mineOther = _getFilteredTasks(
+      allMineOther,
+      applyProjectFilter: false,
+    );
+
+    final totalMyOverdue = [
+      ...allPersonal,
+      ...allAssigned,
+      ...allMineOther,
+    ].where((t) => t.dueDate.isBefore(now) && t.status != TaskStatus.done).length;
 
     return RefreshIndicator(
       onRefresh: () => _refreshTasks(context),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+        primary: false,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(
+          16,
+          6,
+          16,
+          16 + kLiquidNavClearance,
+        ),
         children: [
+          if (embedded) ...[
+            LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              language.translate('tasks_my_summary_personal'),
+                              style: textStyles.smallSans.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${allPersonal.length}',
+                              style: textStyles.bodyMono.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: colors.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 28,
+                        margin: const EdgeInsets.symmetric(horizontal: 10),
+                        color: colors.border,
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              language.translate('tasks_my_summary_assigned'),
+                              style: textStyles.smallSans.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${allAssigned.length + allMineOther.length}',
+                              style: textStyles.bodyMono.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: colors.brand,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 28,
+                        margin: const EdgeInsets.symmetric(horizontal: 10),
+                        color: colors.border,
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              language.translate('tasks_overdue'),
+                              style: textStyles.smallSans.copyWith(
+                                color: colors.textSecondary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$totalMyOverdue',
+                              style: textStyles.bodyMono.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: totalMyOverdue > 0
+                                    ? colors.accentRed
+                                    : colors.accentGreen,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      onPressed: () => _showPersonalTaskSheet(context),
+                      icon: const Icon(
+                        TablerIcons.plus,
+                        size: LedgerIconSize.md,
+                      ),
+                      label: Text(
+                        language.translate('tasks_my_new'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+
           // Section 1: Личные задачи
           _buildMySectionHeader(
             context,
@@ -44,13 +183,12 @@ extension _TasksMyTab on _TasksViewMixin {
           ),
           if (personal.isEmpty)
             Padding(
-              padding: const EdgeInsets.only(bottom: 20),
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.border),
+              padding: const EdgeInsets.only(bottom: 18),
+              child: LedgerCard(
+                borderRadius: 12,
+                padding: const EdgeInsets.symmetric(
+                  vertical: 20,
+                  horizontal: 16,
                 ),
                 child: Center(
                   child: Text(
@@ -58,6 +196,7 @@ extension _TasksMyTab on _TasksViewMixin {
                     style: textStyles.captionSans.copyWith(
                       color: colors.textSecondary,
                     ),
+                    textAlign: TextAlign.center,
                   ),
                 ),
               ),
@@ -74,9 +213,17 @@ extension _TasksMyTab on _TasksViewMixin {
                 onStatusChanged: (val) {
                   final nextStatus = val ? TaskStatus.done : TaskStatus.todo;
                   context.read<TasksBloc>().add(
-                    UpdateTaskStatusRequested(
+                    UpdatePersonalTaskRequested(
                       taskId: task.id,
-                      status: nextStatus,
+                      input: PersonalTaskInput(
+                        title: task.title,
+                        description: task.description.isEmpty
+                            ? null
+                            : task.description,
+                        dueDate: task.dueDate,
+                        priority: task.priority,
+                        status: nextStatus,
+                      ),
                     ),
                   );
                 },
@@ -93,19 +240,16 @@ extension _TasksMyTab on _TasksViewMixin {
             icon: TablerIcons.user_check,
           ),
           if (assigned.isEmpty && mineOther.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: colors.border),
-              ),
+            LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
               child: Center(
                 child: Text(
                   language.translate('tasks_my_assigned_empty'),
                   style: textStyles.captionSans.copyWith(
                     color: colors.textSecondary,
                   ),
+                  textAlign: TextAlign.center,
                 ),
               ),
             )
@@ -233,7 +377,7 @@ extension _TasksMyTab on _TasksViewMixin {
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         children: [
-          Icon(icon, size: 18, color: colors.brand),
+          Icon(icon, size: LedgerIconSize.md, color: colors.brand),
           const SizedBox(width: 8),
           Text(
             title,
@@ -362,7 +506,10 @@ extension _TasksMyTab on _TasksViewMixin {
                 child: InputDecorator(
                   decoration: InputDecoration(
                     labelText: language.translate('tasks_field_due_date'),
-                    suffixIcon: const Icon(TablerIcons.calendar, size: 18),
+                    suffixIcon: const Icon(
+                      TablerIcons.calendar,
+                      size: LedgerIconSize.md,
+                    ),
                   ),
                   child: Text(
                     formatLocalizedDateTime(
@@ -421,7 +568,7 @@ extension _TasksMyTab on _TasksViewMixin {
                         color: colors.accentRed.withValues(alpha: 0.5),
                       ),
                     ),
-                    icon: const Icon(TablerIcons.trash, size: 18),
+                    icon: const Icon(TablerIcons.trash, size: LedgerIconSize.md),
                     label: Text(language.translate('common_delete')),
                   ),
                 ),

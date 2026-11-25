@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:go_router/go_router.dart';
@@ -67,6 +68,42 @@ const List<TabItem> _allTabs = [
   ),
   TabItem(branchIndex: 4, icon: TablerIcons.menu_2, labelKey: 'nav_more'),
 ];
+
+List<TabItem> resolveVisibleShellTabs({
+  required UserRole userRole,
+  required bool ownerAtRoot,
+  required PermissionsCubit permissions,
+}) {
+  return _allTabs
+      .where((tab) {
+        final capability = tab.capability;
+        if (ownerAtRoot && capability != null) return false;
+        if (capability == null) return true;
+        return permissions.can(
+          capability,
+          action: PermAction.view,
+          fallbackRole: userRole,
+        );
+      })
+      .toList(growable: false);
+}
+
+/// Домашняя ветка нижней панели: всегда «Панель» (branch 0), если доступна
+/// по правам; иначе первая доступная вкладка пользователя.
+int resolveShellHomeBranchIndex(List<TabItem> visibleTabs) {
+  if (visibleTabs.any((tab) => tab.branchIndex == 0)) return 0;
+  if (visibleTabs.isNotEmpty) return visibleTabs.first.branchIndex;
+  return 0;
+}
+
+int _branchIndexForShellPath(String path, int fallback) {
+  if (path == '/dashboard' || path.startsWith('/dashboard/')) return 0;
+  if (path == '/cash' || path.startsWith('/cash/')) return 1;
+  if (path == '/tasks' || path.startsWith('/tasks/')) return 2;
+  if (path == '/warehouse' || path.startsWith('/warehouse/')) return 3;
+  if (path == '/more' || path.startsWith('/more/')) return 4;
+  return fallback;
+}
 
 class ShellScreen extends StatelessWidget {
   const ShellScreen({super.key, required this.navigationShell});
@@ -141,20 +178,59 @@ class _ShellScaffold extends StatelessWidget {
             // В корне сети «Ещё» — меню настроек, а не вкладка.
             final showBar =
                 !ownerAtRoot && (path == '/more' || !path.startsWith('/more/'));
-            return Scaffold(
-              extendBody: true,
-              body: RepaintBoundary(child: navigationShell),
-              bottomNavigationBar: showBar
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: SafeArea(
-                        top: false,
-                        child: _ShellNavOverlay(
-                          navigationShell: navigationShell,
+            final activeBranchIndex = _branchIndexForShellPath(
+              path,
+              navigationShell.currentIndex,
+            );
+            return PopScope(
+              canPop: false,
+              onPopInvokedWithResult: (didPop, _) {
+                if (didPop) return;
+                final root = Navigator.of(context, rootNavigator: true);
+                if (root.canPop()) {
+                  root.pop();
+                  return;
+                }
+                final currentAuth = context.read<AuthBloc>().state;
+                final currentRole = currentAuth is AuthAuthenticated
+                    ? currentAuth.role
+                    : UserRole.viewer;
+                final currentOwnerAtRoot =
+                    currentAuth is AuthAuthenticated &&
+                    currentAuth.role == UserRole.owner &&
+                    currentAuth.storeId == null;
+                final visibleTabs = resolveVisibleShellTabs(
+                  userRole: currentRole,
+                  ownerAtRoot: currentOwnerAtRoot,
+                  permissions: context.read<PermissionsCubit>(),
+                );
+                final homeBranchIndex = resolveShellHomeBranchIndex(
+                  visibleTabs,
+                );
+                if (activeBranchIndex != homeBranchIndex) {
+                  navigationShell.goBranch(homeBranchIndex);
+                  return;
+                }
+                // На домашней вкладке («Панель») закрываем приложение,
+                // сохраняя активную сессию аккаунта.
+                SystemNavigator.pop();
+              },
+              child: Scaffold(
+                extendBody: true,
+                body: RepaintBoundary(child: navigationShell),
+                bottomNavigationBar: showBar
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                        child: SafeArea(
+                          top: false,
+                          child: _ShellNavOverlay(
+                            navigationShell: navigationShell,
+                            activeBranchIndex: activeBranchIndex,
+                          ),
                         ),
-                      ),
-                    )
-                  : null,
+                      )
+                    : null,
+              ),
             );
           },
         ),
@@ -164,9 +240,13 @@ class _ShellScaffold extends StatelessWidget {
 }
 
 class _ShellNavOverlay extends StatelessWidget {
-  const _ShellNavOverlay({required this.navigationShell});
+  const _ShellNavOverlay({
+    required this.navigationShell,
+    required this.activeBranchIndex,
+  });
 
   final StatefulNavigationShell navigationShell;
+  final int activeBranchIndex;
 
   @override
   Widget build(BuildContext context) {
@@ -181,21 +261,14 @@ class _ShellNavOverlay extends StatelessWidget {
     final ownerAtRoot = userRole == UserRole.owner && storeId == null;
     final permissions = context.watch<PermissionsCubit>();
 
-    final visibleTabs = _allTabs
-        .where((tab) {
-          final capability = tab.capability;
-          if (ownerAtRoot && capability != null) return false;
-          if (capability == null) return true;
-          return permissions.can(
-            capability,
-            action: PermAction.view,
-            fallbackRole: userRole,
-          );
-        })
-        .toList(growable: false);
+    final visibleTabs = resolveVisibleShellTabs(
+      userRole: userRole,
+      ownerAtRoot: ownerAtRoot,
+      permissions: permissions,
+    );
 
     var activeNavbarIndex = visibleTabs.indexWhere(
-      (tab) => tab.branchIndex == navigationShell.currentIndex,
+      (tab) => tab.branchIndex == activeBranchIndex,
     );
     if (activeNavbarIndex == -1) activeNavbarIndex = 0;
 
@@ -215,8 +288,7 @@ class _ShellNavOverlay extends StatelessWidget {
         final targetTab = visibleTabs[index];
         navigationShell.goBranch(
           targetTab.branchIndex,
-          initialLocation:
-              targetTab.branchIndex == navigationShell.currentIndex,
+          initialLocation: targetTab.branchIndex == activeBranchIndex,
         );
       },
     );

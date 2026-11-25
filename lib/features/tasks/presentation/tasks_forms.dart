@@ -219,7 +219,7 @@ extension _TasksFormBuilders on _TasksViewMixin {
                       ),
                       Icon(
                         TablerIcons.calendar,
-                        size: 16,
+                        size: LedgerIconSize.sm,
                         color: colors.textSecondary,
                       ),
                     ],
@@ -274,7 +274,7 @@ extension _TasksFormBuilders on _TasksViewMixin {
                       ),
                       Icon(
                         TablerIcons.calendar,
-                        size: 16,
+                        size: LedgerIconSize.sm,
                         color: colors.textSecondary,
                       ),
                     ],
@@ -578,7 +578,7 @@ extension _TasksFormBuilders on _TasksViewMixin {
                       ),
                       Icon(
                         TablerIcons.calendar,
-                        size: 16,
+                        size: LedgerIconSize.sm,
                         color: colors.textSecondary,
                       ),
                     ],
@@ -633,7 +633,7 @@ extension _TasksFormBuilders on _TasksViewMixin {
                       ),
                       Icon(
                         TablerIcons.calendar,
-                        size: 16,
+                        size: LedgerIconSize.sm,
                         color: colors.textSecondary,
                       ),
                     ],
@@ -659,7 +659,7 @@ extension _TasksFormBuilders on _TasksViewMixin {
                       color: colors.accentRed.withValues(alpha: 0.5),
                     ),
                   ),
-                  icon: const Icon(TablerIcons.trash, size: 18),
+                  icon: const Icon(TablerIcons.trash, size: LedgerIconSize.md),
                   label: Text(
                     context.read<LanguageCubit>().translate('common_delete'),
                   ),
@@ -730,7 +730,7 @@ extension _TasksFormBuilders on _TasksViewMixin {
           children: [
             OutlinedButton.icon(
               onPressed: () => _showCreateProjectDialog(sheetContext),
-              icon: const Icon(TablerIcons.plus, size: 18),
+              icon: const Icon(TablerIcons.plus, size: LedgerIconSize.md),
               label: Text(language.translate('tasks_new_project')),
               style: OutlinedButton.styleFrom(
                 side: BorderSide(color: colors.brand),
@@ -765,7 +765,11 @@ extension _TasksFormBuilders on _TasksViewMixin {
                   ),
                   child: Row(
                     children: [
-                      Icon(TablerIcons.folder, size: 20, color: colors.brand),
+                      Icon(
+                        TablerIcons.folder,
+                        size: LedgerIconSize.lg,
+                        color: colors.brand,
+                      ),
                       const SizedBox(width: 10),
                       Expanded(
                         child: Column(
@@ -795,7 +799,7 @@ extension _TasksFormBuilders on _TasksViewMixin {
                       IconButton(
                         icon: Icon(
                           TablerIcons.edit,
-                          size: 18,
+                          size: LedgerIconSize.md,
                           color: colors.textSecondary,
                         ),
                         tooltip: language.translate('tasks_edit_project'),
@@ -805,7 +809,7 @@ extension _TasksFormBuilders on _TasksViewMixin {
                       IconButton(
                         icon: Icon(
                           TablerIcons.trash,
-                          size: 18,
+                          size: LedgerIconSize.md,
                           color: colors.accentRed,
                         ),
                         tooltip: language.translate('tasks_delete_project'),

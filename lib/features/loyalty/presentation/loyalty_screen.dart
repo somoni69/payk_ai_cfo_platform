@@ -10,8 +10,11 @@ import '../../permissions/cubit/permissions_cubit.dart';
 import '../../permissions/domain/my_permissions.dart';
 import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
+import 'loyalty_claims.dart';
 import 'loyalty_office.dart';
 import 'loyalty_pos_tab.dart';
+import 'loyalty_raffles.dart';
+import 'loyalty_size_offers.dart';
 
 class LoyaltyScreen extends StatefulWidget {
   const LoyaltyScreen({super.key});
@@ -24,6 +27,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   var _loading = true;
   String? _error;
   LoyaltyProgramState? _state;
+  var _openClaims = 0;
 
   @override
   void initState() {
@@ -37,12 +41,14 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
       _error = null;
     });
     try {
-      final state = await context.read<LoyaltyRepository>().program();
+      final repo = context.read<LoyaltyRepository>();
+      final state = await repo.program();
       if (!mounted) return;
       setState(() {
         _state = state;
         _loading = false;
       });
+      _loadOpenClaims();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -50,6 +56,20 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
         _loading = false;
       });
     }
+  }
+
+  Future<void> _loadOpenClaims() async {
+    final auth = context.read<AuthBloc>().state;
+    final role = auth is AuthAuthenticated ? auth.role : UserRole.viewer;
+    if (!role.canManage(AppCapability.loyalty)) return;
+    try {
+      final page = await context.read<LoyaltyRepository>().claims(
+        status: 'open',
+        page: 1,
+      );
+      if (!mounted) return;
+      setState(() => _openClaims = page.open);
+    } catch (_) {}
   }
 
   @override
@@ -76,16 +96,83 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
         role == UserRole.owner ||
         role == UserRole.director ||
         data?.isDirector == true;
+    final canEditSizes = data == null
+        ? canPos
+        : data.isDirector || data.can('loyalty', PermAction.edit);
+    final canPurchases =
+        office &&
+        (data == null
+            ? canManage
+            : data.isDirector ||
+                data.can('loyalty-purchases', PermAction.view));
+
     final state = _state;
     final tabs = <_Tab>[
-      if (canPos) _Tab('loyalty_tab_pos', const SizedBox.shrink()),
-      if (office) ...[
-        _Tab('loyalty_tab_members', LoyaltyMembersTab(canManage: canManage)),
-        const _Tab('loyalty_tab_birthdays', LoyaltyBirthdaysTab()),
-        const _Tab('loyalty_tab_messages', LoyaltyMessagesTab()),
-        const _Tab('loyalty_tab_reports', LoyaltyReportsTab()),
+      if (canPos)
         _Tab(
-          'loyalty_tab_settings',
+          language.translate('loyalty_tab_pos'),
+          state == null
+              ? const SizedBox.shrink()
+              : LoyaltyPosTab(
+                  terminals: state.terminals,
+                  programEnabled: state.program?.enabled ?? false,
+                  canManage: switch (role) {
+                    UserRole.owner ||
+                    UserRole.director ||
+                    UserRole.manager => true,
+                    _ => false,
+                  },
+                  canEditSizes: canEditSizes,
+                  codeDigits: state.codeDigits,
+                ),
+        ),
+      if (office) ...[
+        _Tab(
+          language.translate('loyalty_tab_members'),
+          LoyaltyMembersTab(
+            canManage: canManage,
+            canEdit: canEdit,
+            canEditSizes: canEditSizes,
+            canPurchases: canPurchases,
+          ),
+        ),
+        _Tab(
+          language.translate('loyalty_tab_birthdays'),
+          const LoyaltyBirthdaysTab(),
+        ),
+        _Tab(
+          language.translate('loyalty_tab_messages'),
+          const LoyaltyMessagesTab(),
+        ),
+        if (canManage)
+          _Tab(
+            language.translate('loyalty_tab_sizes'),
+            const LoyaltySizeOffersTab(),
+          ),
+        _Tab(
+          language.translate('loyalty_tab_raffles'),
+          LoyaltyRafflesTab(canEdit: canEdit),
+        ),
+        if (canManage)
+          _Tab(
+            _openClaims > 0
+                ? '${language.translate('loyalty_tab_claims')} ($_openClaims)'
+                : language.translate('loyalty_tab_claims'),
+            LoyaltyClaimsTab(
+              canPurchases: canPurchases,
+              onOpenCountChanged: (n) {
+                if (mounted && _openClaims != n) {
+                  setState(() => _openClaims = n);
+                }
+              },
+            ),
+          ),
+        _Tab(
+          language.translate('loyalty_tab_reports'),
+          LoyaltyReportsTab(canPurchases: canPurchases),
+        ),
+        _Tab(
+          language.translate('loyalty_tab_settings'),
           state == null
               ? const SizedBox.shrink()
               : LoyaltySettingsTab(
@@ -96,22 +183,6 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
         ),
       ],
     ];
-    if (canPos && state != null) {
-      final index = tabs.indexWhere((tab) => tab.keyName == 'loyalty_tab_pos');
-      if (index >= 0) {
-        tabs[index] = _Tab(
-          'loyalty_tab_pos',
-          LoyaltyPosTab(
-            terminals: state.terminals,
-            programEnabled: state.program?.enabled ?? false,
-            canManage: switch (role) {
-              UserRole.owner || UserRole.director || UserRole.manager => true,
-              _ => false,
-            },
-          ),
-        );
-      }
-    }
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -163,10 +234,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
                     TabBar(
                       isScrollable: true,
                       tabAlignment: TabAlignment.start,
-                      tabs: [
-                        for (final tab in tabs)
-                          Tab(text: language.translate(tab.keyName)),
-                      ],
+                      tabs: [for (final tab in tabs) Tab(text: tab.label)],
                     ),
                   Expanded(
                     child: TabBarView(
@@ -181,8 +249,8 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
 }
 
 class _Tab {
-  const _Tab(this.keyName, this.child);
+  const _Tab(this.label, this.child);
 
-  final String keyName;
+  final String label;
   final Widget child;
 }

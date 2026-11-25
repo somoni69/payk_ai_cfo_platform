@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:go_router/go_router.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_date_time_format.dart';
 import '../../../core/localization/locale_number_format.dart';
@@ -17,6 +18,8 @@ import '../../../features/dashboard/bloc/dashboard_event.dart';
 import '../../../features/dashboard/bloc/dashboard_state.dart';
 import '../../../features/dashboard/domain/finance_repository.dart';
 import '../../../features/dashboard/domain/finance_model.dart';
+import '../../../features/permissions/cubit/permissions_cubit.dart';
+import '../../../features/permissions/domain/my_permissions.dart';
 import '../../../presentation/widgets/expansible_widget.dart';
 import '../../../presentation/widgets/confirm_dialog.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
@@ -26,6 +29,7 @@ import '../../../presentation/widgets/ledger_segmented_control.dart';
 import '../../../presentation/widgets/ledger_shimmer.dart';
 import '../../../presentation/widgets/ledger_spotlight.dart';
 import '../../cash/presentation/sales_profit_card.dart';
+import '../../loyalty/presentation/loyalty_widgets.dart';
 import '../../assistant/presentation/ledger_advice_panel.dart';
 import '../../assistant/presentation/ledger_ai_assistant.dart';
 import '../../notifications/presentation/notification_bell.dart';
@@ -319,6 +323,8 @@ Future<void> _refreshDashboard(BuildContext context) {
   return bloc.stream.firstWhere((state) => state is! DashboardLoading);
 }
 
+enum _DashboardHomeTab { overview, reports, rates }
+
 class DashboardView extends StatefulWidget {
   const DashboardView({super.key});
 
@@ -327,6 +333,9 @@ class DashboardView extends StatefulWidget {
 }
 
 class _DashboardViewState extends State<DashboardView> {
+  _DashboardHomeTab _activeTab = _DashboardHomeTab.overview;
+  var _ratesVisited = false;
+
   @override
   void initState() {
     super.initState();
@@ -339,11 +348,38 @@ class _DashboardViewState extends State<DashboardView> {
     });
   }
 
+  void _selectTab(_DashboardHomeTab tab) {
+    if (_activeTab == tab) return;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _activeTab = tab;
+      if (tab == _DashboardHomeTab.rates) {
+        _ratesVisited = true;
+      }
+    });
+  }
+
+  String? _currentStoreName(BuildContext context) {
+    try {
+      return context.select<AuthBloc, String?>((bloc) {
+        final auth = bloc.state;
+        if (auth is AuthAuthenticated) {
+          final name = auth.storeName?.trim();
+          return (name != null && name.isNotEmpty) ? name : null;
+        }
+        return null;
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
     final textStyles = context.textStyles;
     final languageCubit = context.watch<LanguageCubit>();
+    final storeName = _currentStoreName(context);
 
     return BlocConsumer<DashboardBloc, DashboardState>(
       listenWhen: (previous, current) =>
@@ -405,55 +441,128 @@ class _DashboardViewState extends State<DashboardView> {
         final currency = loadedState?.currency ?? 'TJS';
 
         return Scaffold(
+          backgroundColor: colors.background,
           floatingActionButtonLocation: kLedgerShellFabLocation,
           floatingActionButton: const LedgerAiFloatingButton(),
-          body: NestedScrollView(
-            headerSliverBuilder: (context, innerBoxIsScrolled) {
-              return [
-                SliverAppBar(
-                  pinned: true,
-                  backgroundColor: colors.surface,
-                  surfaceTintColor: Colors.transparent,
-                  elevation: 0,
-                  title: Row(
+          appBar: AppBar(
+            backgroundColor: colors.surface,
+            surfaceTintColor: Colors.transparent,
+            elevation: 0,
+            automaticallyImplyLeading: false,
+            title: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.asset(
+                    'assets/images/app_icon_master.png',
+                    width: 30,
+                    height: 30,
+                    fit: BoxFit.cover,
+                    cacheWidth:
+                        ((MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0) *
+                                60)
+                            .round()
+                            .clamp(120, 256),
+                    filterQuality: FilterQuality.high,
+                    errorBuilder: (_, _, _) => Icon(
+                      TablerIcons.layout_dashboard,
+                      size: 24,
+                      color: colors.brand,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Image.asset(
-                        'assets/images/payk_icon.png',
-                        height: 24,
-                        fit: BoxFit.contain,
-                        cacheWidth: 72,
-                        filterQuality: FilterQuality.low,
+                      Text(
+                        languageCubit.translate('dashboard_title'),
+                        style: textStyles.h1Sans.copyWith(
+                          fontSize: context.fontSize(19),
+                          fontWeight: FontWeight.w600,
+                          height: 1.15,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          languageCubit.translate('dashboard_title'),
-                          style: textStyles.h1Sans.copyWith(
-                            fontSize: context.fontSize(20),
-                            fontWeight: FontWeight.w600,
+                      if (storeName != null)
+                        Text(
+                          storeName,
+                          style: textStyles.smallSans.copyWith(
+                            color: colors.textSecondary,
+                            height: 1.15,
                           ),
                           overflow: TextOverflow.ellipsis,
                           maxLines: 1,
                         ),
-                      ),
                     ],
                   ),
-                  actions: [
-                    const NotificationBell(),
-                    _buildCurrencySelector(context, currency),
-                    const SizedBox(width: 6),
-                  ],
-                  bottom: PreferredSize(
-                    preferredSize: const Size.fromHeight(1),
-                    child: Container(height: 1, color: colors.border),
-                  ),
                 ),
-              ];
-            },
-            body: loadedState == null
-                ? const DashboardOverviewShimmer()
-                : _buildOverviewHome(context, loadedState, currency),
+              ],
+            ),
+            actions: [
+              const NotificationBell(),
+              _buildCurrencySelector(context, currency),
+              const SizedBox(width: 8),
+            ],
+            bottom: PreferredSize(
+              preferredSize: Size.fromHeight(loadedState == null ? 1 : 49),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (loadedState != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      child: LedgerSegmentedControl<_DashboardHomeTab>(
+                        height: 38,
+                        selectedValue: _activeTab,
+                        onValueChanged: _selectTab,
+                        segments: [
+                          LedgerSegmentItem(
+                            value: _DashboardHomeTab.overview,
+                            label: languageCubit.translate(
+                              'dashboard_tab_overview',
+                            ),
+                          ),
+                          LedgerSegmentItem(
+                            value: _DashboardHomeTab.reports,
+                            label: languageCubit.translate(
+                              'dashboard_tab_reports',
+                            ),
+                          ),
+                          LedgerSegmentItem(
+                            value: _DashboardHomeTab.rates,
+                            label: languageCubit.translate(
+                              'dashboard_tab_rates',
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  Container(height: 1, color: colors.border),
+                ],
+              ),
+            ),
           ),
+          body: loadedState == null
+              ? const DashboardOverviewShimmer()
+              : IndexedStack(
+                  index: _activeTab.index,
+                  children: [
+                    _buildOverviewHome(
+                      context,
+                      loadedState,
+                      currency,
+                      onSelectTab: _selectTab,
+                    ),
+                    _buildReportsTab(context),
+                    _ratesVisited
+                        ? _buildRatesTab(context)
+                        : const SizedBox.shrink(),
+                  ],
+                ),
         );
       },
     );

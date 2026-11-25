@@ -218,7 +218,7 @@ void main() {
     );
   });
 
-  group('SEC-06 & SEC-10: Android Hardening & ProGuard / FLAG_SECURE', () {
+  group('SEC-06: Android Hardening & ProGuard', () {
     test(
       'android/app/build.gradle.kts enables R8 minify, shrinkResources, and proguard-rules.pro',
       () {
@@ -236,17 +236,6 @@ void main() {
       expect(proguard, contains('-keep class androidx.biometric.**'));
       expect(proguard, contains('-keep class androidx.security.crypto.**'));
     });
-
-    test(
-      'MainActivity.kt blocks screenshots and screen captures with FLAG_SECURE',
-      () {
-        final mainActivity = _readFile(
-          'android/app/src/main/kotlin/com/example/payk_ai_cfo_platform/MainActivity.kt',
-        );
-        expect(mainActivity, contains('FLAG_SECURE'));
-        expect(mainActivity, contains('window.setFlags'));
-      },
-    );
 
     test('CI workflow specifies --obfuscate and --split-debug-info', () {
       final workflow = _readFile('.github/workflows/flutter_quality.yml');

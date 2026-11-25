@@ -53,6 +53,19 @@ class _CashPosViewState extends State<CashPosView> {
   var _isCashier = false;
   var _isPosAdmin = false;
 
+  // Интеграция с программой лояльности «ПАЙК»
+  PosLoyaltyLink? _loyaltyLink;
+  final _paykCodeController = TextEditingController();
+  LoyaltyPosState? _paykPos;
+  ({int payk, int coupon, int money, int cash})? _paykSeen;
+  var _paykAcked = true;
+  var _paykIdentifying = false;
+  var _paykPricing = false;
+  String? _paykPricedKey;
+  String? _paykError;
+  Timer? _paykDebounce;
+  Timer? _paykPoll;
+
   bool get _pinNeeded => _isCashier && _pinSet;
 
   @override
@@ -70,6 +83,7 @@ class _CashPosViewState extends State<CashPosView> {
     _loadCatalog();
     _loadBanks();
     _loadHeld();
+    _loadLoyaltyLink();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadPinStatus();
     });
@@ -77,12 +91,272 @@ class _CashPosViewState extends State<CashPosView> {
 
   @override
   void dispose() {
+    _paykDebounce?.cancel();
+    _paykPoll?.cancel();
+    if (_paykPos != null && _paykPos!.preview.isOpen) {
+      context
+          .read<LoyaltyRepository>()
+          .cancelPreview(_paykPos!.preview.id)
+          .catchError((_) {});
+    }
+    _paykCodeController.dispose();
     _scanController.dispose();
     _scanFocus.dispose();
     _gotController.dispose();
     _cashPartController.dispose();
     _cashlessPartController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadLoyaltyLink() async {
+    final registerId = int.tryParse(_registerId ?? '');
+    if (registerId == null) return;
+    try {
+      final link = await context.read<PosDocumentsRepository>().posLoyalty(
+        registerId,
+      );
+      if (!mounted) return;
+      setState(() => _loyaltyLink = link);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loyaltyLink = null);
+    }
+  }
+
+  String _paykCartKey() {
+    final pay = posPayKindOf(_method.apiValue);
+    final card = pay == 'mixed'
+        ? (parseLocalizedNumber(context, _cashlessPartController.text) ?? 0)
+        : 0;
+    return [
+      _registerId ?? '',
+      pay,
+      moneyApi(card),
+      _receiptDiscountPercent?.toStringAsFixed(2) ?? '',
+      for (final l in _lines)
+        '${l.product.id}:${qtyApi(l.qty)}:${moneyApi(l.price)}:${l.discountPercent ?? ''}',
+    ].join('|');
+  }
+
+  int get _paykCouponCents {
+    final p = _paykPos?.preview;
+    if (p == null || !p.priced || _paykPricedKey != _paykCartKey()) return 0;
+    return p.coupon.applied ? toCents(p.coupon.amount) : 0;
+  }
+
+  int get _paykPayCents {
+    final p = _paykPos?.preview;
+    if (p == null || !p.priced || _paykPricedKey != _paykCartKey()) return 0;
+    return toCents(p.payk);
+  }
+
+  PosCouponCart get _couponCart => applyPosCoupon(_priced, _paykCouponCents);
+
+  PosPayParts get _payParts {
+    final pay = posPayKindOf(_method.apiValue);
+    final cardVal = pay == 'mixed'
+        ? (parseLocalizedNumber(context, _cashlessPartController.text) ?? 0)
+        : 0;
+    return posPayParts(
+      totalCents: _couponCart.totalCents,
+      paykCents: _paykPayCents,
+      payKind: pay,
+      cardCents: toCents(cardVal),
+    );
+  }
+
+  ({int payk, int coupon, int money, int cash}) _seenOfPreview(
+    LoyaltyPreview p,
+  ) {
+    final payk = toCents(p.payk);
+    final total = toCents(p.amount ?? 0);
+    final money = total > payk ? total - payk : 0;
+    final cash = toCents(p.cashToPay);
+    final coupon = p.coupon.applied ? toCents(p.coupon.amount) : 0;
+    return (payk: payk, coupon: coupon, money: money, cash: cash);
+  }
+
+  void _startPaykPoll(LoyaltyPreview preview) {
+    _paykPoll?.cancel();
+    if (preview.state != 'pending') return;
+    _paykPoll = Timer.periodic(const Duration(seconds: 2), (_) {
+      _refreshPaykPreview();
+    });
+  }
+
+  Future<void> _refreshPaykPreview() async {
+    final current = _paykPos;
+    if (current == null || _submitting || _paykPricing) return;
+    try {
+      final next = await context.read<LoyaltyRepository>().preview(
+        current.preview.id,
+      );
+      if (!mounted || _paykPos?.preview.id != current.preview.id) return;
+      if (next.preview.state == 'cancelled') {
+        _dropPayk(
+          error: context.read<LanguageCubit>().translate(
+            'cash_payk_cancelled',
+          ),
+        );
+        return;
+      }
+      final nextSeen = _seenOfPreview(next.preview);
+      final prevSeen = _paykSeen;
+      final changed =
+          prevSeen != null &&
+          (nextSeen.payk != prevSeen.payk ||
+              nextSeen.coupon != prevSeen.coupon ||
+              nextSeen.money != prevSeen.money ||
+              nextSeen.cash != prevSeen.cash);
+      setState(() {
+        _paykPos = next;
+        if (changed) _paykAcked = false;
+      });
+    } catch (_) {}
+  }
+
+  void _schedulePaykPrice() {
+    _paykDebounce?.cancel();
+    if (_paykPos == null || _lines.isEmpty || _registerId == null) return;
+    if (!_paykPos!.preview.isOpen) return;
+    setState(() => _paykError = null);
+    _paykDebounce = Timer(const Duration(milliseconds: 400), () {
+      _pricePaykNow();
+    });
+  }
+
+  Future<void> _pricePaykNow() async {
+    final current = _paykPos;
+    final registerId = int.tryParse(_registerId ?? '');
+    if (current == null || registerId == null || _lines.isEmpty) return;
+    final key = _paykCartKey();
+    final pay = posPayKindOf(_method.apiValue);
+    final cardVal = pay == 'mixed'
+        ? parseLocalizedNumber(context, _cashlessPartController.text)
+        : null;
+    setState(() {
+      _paykPricing = true;
+      _paykError = null;
+    });
+    try {
+      final res = await context
+          .read<PosDocumentsRepository>()
+          .pricePosLoyaltyCart(
+            previewId: current.preview.id,
+            registerId: registerId,
+            lines: _saleLines,
+            receiptDiscountPercent: _receiptDiscountPercent,
+            pay: pay,
+            cardAmount: cardVal,
+          );
+      if (!mounted || _paykPos?.preview.id != current.preview.id) return;
+      final seen = _seenOfPreview(res.pos.preview);
+      setState(() {
+        _paykPos = res.pos;
+        _paykPricedKey = key;
+        _paykSeen = seen;
+        _paykAcked = true;
+        _paykPricing = false;
+      });
+      _startPaykPoll(res.pos.preview);
+      if (_paykCartKey() != key) _schedulePaykPrice();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _paykPricing = false;
+        _paykError = error.toString();
+      });
+    }
+  }
+
+  Future<void> _identifyPayk(String raw) async {
+    final link = _loyaltyLink;
+    final language = context.read<LanguageCubit>();
+    if (link == null || !link.available || link.terminalId == null) {
+      setState(
+        () => _paykError = language.translate(
+          link?.programOff == true
+              ? 'loyalty_pos_off'
+              : 'cash_payk_not_linked',
+        ),
+      );
+      return;
+    }
+    final parsed = parsePaykCode(raw);
+    final code = parsed?.code ?? raw.trim();
+    if (code.isEmpty) return;
+    setState(() {
+      _paykIdentifying = true;
+      _paykError = null;
+    });
+    try {
+      final repo = context.read<LoyaltyRepository>();
+      final old = _paykPos;
+      final next = await repo.identify(
+        terminalId: link.terminalId!,
+        code: code,
+      );
+      if (old != null && old.preview.id != next.preview.id && old.preview.isOpen) {
+        repo.cancelPreview(old.preview.id).catchError((_) {});
+      }
+      if (!mounted) return;
+      _paykCodeController.clear();
+      setState(() {
+        _paykPos = next;
+        _paykSeen = null;
+        _paykAcked = true;
+        _paykPricedKey = null;
+        _paykIdentifying = false;
+      });
+      if (_lines.isNotEmpty) _schedulePaykPrice();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _paykIdentifying = false;
+        _paykError = error.toString();
+      });
+    }
+  }
+
+  void _dropPayk({bool cancelServer = false, String? error}) {
+    _paykDebounce?.cancel();
+    _paykPoll?.cancel();
+    final current = _paykPos;
+    if (cancelServer && current != null && current.preview.isOpen) {
+      context
+          .read<LoyaltyRepository>()
+          .cancelPreview(current.preview.id)
+          .catchError((_) {});
+    }
+    setState(() {
+      _paykPos = null;
+      _paykSeen = null;
+      _paykAcked = true;
+      _paykPricedKey = null;
+      _paykPricing = false;
+      _paykError = error;
+    });
+  }
+
+  Future<void> _suggestPaykRound() async {
+    final current = _paykPos;
+    if (current == null) return;
+    try {
+      final next = await context.read<LoyaltyRepository>().suggestRound(
+        current.preview.id,
+      );
+      if (!mounted || _paykPos?.preview.id != current.preview.id) return;
+      setState(() => _paykPos = next);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _paykError = error.toString());
+    }
+  }
+
+  Future<void> _scanPaykClient() async {
+    final code = await LedgerBarcodeScanner.open(context);
+    if (code == null || !mounted) return;
+    await _identifyPayk(code);
   }
 
   Future<void> _loadCatalog() async {
@@ -302,6 +576,7 @@ class _CashPosViewState extends State<CashPosView> {
         line.qty -= 1;
       }
     });
+    _schedulePaykPrice();
   }
 
   Future<void> _showPinSetup() async {
@@ -473,6 +748,7 @@ class _CashPosViewState extends State<CashPosView> {
     });
     _scanController.clear();
     _scanFocus.requestFocus();
+    _schedulePaykPrice();
   }
 
   Future<void> _pickProduct(SaleProduct product) async {
@@ -543,6 +819,11 @@ class _CashPosViewState extends State<CashPosView> {
   Future<void> _handleScan() async {
     final code = _scanController.text.trim();
     if (code.isEmpty || _scanning) return;
+    if (isPaykQrCode(code) && _loyaltyLink?.available == true) {
+      _scanController.clear();
+      await _identifyPayk(code);
+      return;
+    }
     setState(() {
       _scanning = true;
       _error = null;
@@ -586,6 +867,22 @@ class _CashPosViewState extends State<CashPosView> {
     }
     if (_registerId == null || _registerId!.isEmpty) return;
 
+    if (_paykPos != null) {
+      if (_paykPricing || _paykPricedKey != _paykCartKey()) {
+        setState(() => _error = language.translate('cash_payk_wait'));
+        return;
+      }
+      if (!_paykAcked) {
+        setState(() => _error = language.translate('loyalty_pos_changed'));
+        return;
+      }
+      if (_couponCart.invalid || _payParts.invalid) {
+        setState(() => _error = language.translate('cash_mixed_err_sum'));
+        return;
+      }
+    }
+
+    final parts = _payParts;
     double? cashPart;
     double? cashlessPart;
     if (_method == PaymentMethod.mixed) {
@@ -598,14 +895,14 @@ class _CashPosViewState extends State<CashPosView> {
           cashlessPart == null ||
           cashPart < 0 ||
           cashlessPart < 0 ||
-          (cashPart + cashlessPart - _total).abs() > 0.01) {
+          (cashPart + cashlessPart - parts.money).abs() > 0.01) {
         setState(() => _error = language.translate('cash_mixed_err_sum'));
         return;
       }
     }
 
-    if (_method == PaymentMethod.cash) {
-      final proceed = await _confirmCashChange(language);
+    if (_method == PaymentMethod.cash && parts.cash > 0) {
+      final proceed = await _confirmCashChange(language, parts.cash);
       if (proceed != true) return;
       if (!mounted) return;
     }
@@ -629,11 +926,19 @@ class _CashPosViewState extends State<CashPosView> {
       }
       if (!mounted) return;
       final registerId = int.parse(_registerId!);
+      final paykInput = _paykPos == null
+          ? null
+          : PosLoyaltyInput(
+              previewId: _paykPos!.preview.id,
+              expectedCash: parts.cash,
+              expectedCoupon: _couponCart.coupon,
+              expectedPayk: parts.payk,
+            );
       final receipt = await context.read<PosDocumentsRepository>().sell(
         registerId: registerId,
         lines: _saleLines,
         paymentMethod: _method.apiValue,
-        expectedTotal: _total,
+        expectedTotal: parts.total,
         cashAmount: cashPart,
         bankId: _method == PaymentMethod.cash
             ? null
@@ -641,14 +946,22 @@ class _CashPosViewState extends State<CashPosView> {
         receiptDiscountPercent: _receiptDiscountPercent,
         heldId: _heldId,
         pin: pin,
+        loyalty: paykInput,
         requestId: newDocumentKey(),
       );
       if (!mounted) return;
       context.read<CashBloc>().add(const LoadCashData());
+      _paykDebounce?.cancel();
+      _paykPoll?.cancel();
       setState(() {
         _lines.clear();
         _heldId = null;
         _receiptDiscountPercent = null;
+        _paykPos = null;
+        _paykSeen = null;
+        _paykAcked = true;
+        _paykPricedKey = null;
+        _paykError = null;
         _error = null;
         _submitting = false;
       });
@@ -670,6 +983,7 @@ class _CashPosViewState extends State<CashPosView> {
         _submitting = false;
         _error = language.resolveMessage(error.toString());
       });
+      if (_paykPos != null) _refreshPaykPreview();
     }
   }
 
@@ -885,6 +1199,7 @@ class _CashPosViewState extends State<CashPosView> {
       _error = null;
     });
     _loadHeld();
+    _schedulePaykPrice();
   }
 
   Future<void> _askLineDiscount(_PosLine line) async {
@@ -925,6 +1240,7 @@ class _CashPosViewState extends State<CashPosView> {
     setState(() {
       line.discountPercent = value <= 0 || value > 100 ? null : value;
     });
+    _schedulePaykPrice();
   }
 
   Future<void> _cashMove(String direction) async {
@@ -1010,10 +1326,10 @@ class _CashPosViewState extends State<CashPosView> {
     }
   }
 
-  Future<bool?> _confirmCashChange(LanguageCubit language) {
+  Future<bool?> _confirmCashChange(LanguageCubit language, double dueCash) {
     final colors = context.colors;
     final textStyles = context.textStyles;
-    _gotController.text = _total.toStringAsFixed(2);
+    _gotController.text = dueCash.toStringAsFixed(2);
     return showDialog<bool>(
       context: context,
       builder: (dlg) {
@@ -1029,7 +1345,7 @@ class _CashPosViewState extends State<CashPosView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Text(
-                  formatLocalizedNumber(context, _total),
+                  formatLocalizedNumber(context, dueCash),
                   style: textStyles.displayMono.copyWith(fontSize: 22),
                 ),
                 const SizedBox(height: 12),
@@ -1056,8 +1372,8 @@ class _CashPosViewState extends State<CashPosView> {
                       double.tryParse(
                         _gotController.text.replaceAll(',', '.'),
                       ) ??
-                      _total;
-                  final change = got - _total;
+                      dueCash;
+                  final change = got - dueCash;
                   Navigator.pop(dlg, true);
                   if (change > 0 && mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -1110,6 +1426,7 @@ class _CashPosViewState extends State<CashPosView> {
             _method = method;
             _bankId = _defaultBankIdFor(method, _banks);
           });
+          _schedulePaykPrice();
         },
       ),
     );
@@ -1161,7 +1478,13 @@ class _CashPosViewState extends State<CashPosView> {
             itemLabelBuilder: (id) => registers
                 .firstWhere((r) => r.id == id, orElse: () => registers.first)
                 .name,
-            onSelected: (id) => setState(() => _registerId = id),
+            onSelected: (id) {
+              if (id == _registerId) return;
+              _dropPayk(cancelServer: true);
+              setState(() => _registerId = id);
+              _loadHeld();
+              _loadLoyaltyLink();
+            },
           ),
         ],
         const SizedBox(height: 12),
@@ -1173,7 +1496,11 @@ class _CashPosViewState extends State<CashPosView> {
           onSubmitted: (_) => _handleScan(),
           decoration: InputDecoration(
             labelText: language.translate('cash_pos_scan_hint'),
-            prefixIcon: Icon(TablerIcons.barcode, color: colors.brand),
+            prefixIcon: Icon(
+              TablerIcons.barcode,
+              size: LedgerIconSize.lg,
+              color: colors.brand,
+            ),
             suffixIconConstraints: const BoxConstraints(
               minWidth: 96,
               minHeight: 48,
@@ -1184,7 +1511,11 @@ class _CashPosViewState extends State<CashPosView> {
                 IconButton(
                   tooltip: language.translate('scan_barcode_title'),
                   onPressed: _scanning ? null : _openCamera,
-                  icon: Icon(TablerIcons.camera, color: colors.brand),
+                  icon: Icon(
+                    TablerIcons.camera,
+                    size: LedgerIconSize.lg,
+                    color: colors.brand,
+                  ),
                 ),
                 IconButton(
                   onPressed: _scanning ? null : _handleScan,
@@ -1197,7 +1528,11 @@ class _CashPosViewState extends State<CashPosView> {
                             color: colors.brand,
                           ),
                         )
-                      : Icon(TablerIcons.search, color: colors.brand),
+                      : Icon(
+                          TablerIcons.search,
+                          size: LedgerIconSize.lg,
+                          color: colors.brand,
+                        ),
                 ),
               ],
             ),
@@ -1371,9 +1706,26 @@ class _CashPosViewState extends State<CashPosView> {
         ),
         const SizedBox(height: 8),
         if (_lines.isEmpty)
-          Text(
-            language.translate('cash_pos_empty_cart'),
-            style: textStyles.captionSans.copyWith(color: colors.textSecondary),
+          LedgerCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+            child: Row(
+              children: [
+                Icon(
+                  TablerIcons.shopping_cart,
+                  size: LedgerIconSize.lg,
+                  color: colors.textTooltip,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    language.translate('cash_pos_empty_cart'),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           )
         else
           Container(
@@ -1442,7 +1794,10 @@ class _CashPosViewState extends State<CashPosView> {
                       IconButton(
                         onPressed: _isWeighedUnit(_lines[i].product.unit)
                             ? null
-                            : () => setState(() => _lines[i].qty += 1),
+                            : () {
+                                setState(() => _lines[i].qty += 1);
+                                _schedulePaykPrice();
+                              },
                         icon: Icon(
                           TablerIcons.plus,
                           size: 16,
@@ -1492,6 +1847,7 @@ class _CashPosViewState extends State<CashPosView> {
                   ? null
                   : parsed.clamp(0, 100).toDouble();
             });
+            _schedulePaykPrice();
           },
         ),
         const SizedBox(height: 12),
@@ -1532,6 +1888,7 @@ class _CashPosViewState extends State<CashPosView> {
                     decimal: true,
                   ),
                   style: textStyles.bodyMono,
+                  onChanged: (_) => _schedulePaykPrice(),
                   decoration: InputDecoration(
                     labelText: language.translate('cash_mixed_cashless'),
                   ),
@@ -1584,33 +1941,58 @@ class _CashPosViewState extends State<CashPosView> {
             onSelected: (id) => setState(() => _bankId = id),
           ),
         ],
+        if (_loyaltyLink?.terminalId != null) ...[
+          const SizedBox(height: 12),
+          _buildPaykCard(context, language),
+        ],
         const SizedBox(height: 16),
         if (!widget.isViewer)
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
+              if (_canOfferCode(context))
+                OutlinedButton.icon(
+                  onPressed: _submitting
+                      ? null
+                      : () => showOfferCodeSheet(context),
+                  icon: const Icon(TablerIcons.tag, size: LedgerIconSize.md),
+                  label: Text(language.translate('loyalty_offer_code_btn')),
+                ),
               OutlinedButton.icon(
                 onPressed: _submitting ? null : _hold,
-                icon: const Icon(TablerIcons.clock),
+                icon: const Icon(TablerIcons.clock, size: LedgerIconSize.md),
                 label: Text(language.translate('cash_pos_hold')),
               ),
               OutlinedButton.icon(
                 onPressed: _submitting ? null : _openHeld,
-                icon: const Icon(TablerIcons.clock_hour_4),
+                icon: const Icon(
+                  TablerIcons.clock_hour_4,
+                  size: LedgerIconSize.md,
+                ),
                 label: Text(
                   _heldCount == 0
                       ? language.translate('cash_pos_held')
                       : '${language.translate('cash_pos_held')} ($_heldCount)',
                 ),
               ),
-              OutlinedButton(
+              OutlinedButton.icon(
                 onPressed: _submitting ? null : () => _cashMove('in'),
-                child: Text(language.translate('cash_pos_cash_in')),
+                icon: Icon(
+                  TablerIcons.arrow_down_left,
+                  size: LedgerIconSize.md,
+                  color: colors.accentGreen,
+                ),
+                label: Text(language.translate('cash_pos_cash_in')),
               ),
-              OutlinedButton(
+              OutlinedButton.icon(
                 onPressed: _submitting ? null : () => _cashMove('out'),
-                child: Text(language.translate('cash_pos_cash_out')),
+                icon: Icon(
+                  TablerIcons.arrow_up_right,
+                  size: LedgerIconSize.md,
+                  color: colors.accentRed,
+                ),
+                label: Text(language.translate('cash_pos_cash_out')),
               ),
             ],
           ),
@@ -1685,6 +2067,198 @@ class _CashPosViewState extends State<CashPosView> {
           ),
         ],
       ],
+    );
+  }
+
+  bool _canOfferCode(BuildContext context) {
+    final perms = context.read<PermissionsCubit>().state.data;
+    if (perms != null) {
+      return perms.isDirector || perms.can('loyalty', PermAction.create);
+    }
+    final auth = context.read<AuthBloc>().state;
+    if (auth is! AuthAuthenticated) return false;
+    return auth.role.canManage(AppCapability.loyalty) ||
+        auth.role == UserRole.cashier;
+  }
+
+  Widget _buildPaykCard(BuildContext context, LanguageCubit language) {
+    final colors = context.colors;
+    final textStyles = context.textStyles;
+    final link = _loyaltyLink;
+    final pos = _paykPos;
+    final preview = pos?.preview;
+    final member = pos?.member;
+    final parts = _payParts;
+
+    String money(double v) => formatLocalizedNumber(
+      context,
+      v,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: colors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(TablerIcons.award, size: 18, color: colors.brand),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  language.translate('cash_payk_title'),
+                  style: textStyles.bodySans.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (pos != null)
+                TextButton(
+                  onPressed: _submitting
+                      ? null
+                      : () => _dropPayk(cancelServer: true),
+                  child: Text(language.translate('cash_payk_remove')),
+                ),
+            ],
+          ),
+          if (link?.programOff == true)
+            Text(
+              language.translate('loyalty_pos_off'),
+              style: textStyles.captionSans.copyWith(color: colors.accentAmber),
+            )
+          else if (pos == null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _paykCodeController,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: language.translate('loyalty_pos_code'),
+                    ),
+                    onSubmitted: _identifyPayk,
+                  ),
+                ),
+                IconButton(
+                  onPressed: _paykIdentifying ? null : _scanPaykClient,
+                  icon: const Icon(TablerIcons.scan, size: LedgerIconSize.lg),
+                ),
+                ElevatedButton(
+                  onPressed: _paykIdentifying
+                      ? null
+                      : () => _identifyPayk(_paykCodeController.text),
+                  child: Text(language.translate('loyalty_pos_identify')),
+                ),
+              ],
+            ),
+          ] else ...[
+            const SizedBox(height: 4),
+            Text(
+              '${member!.name} · ${member.phone} · ${loyaltyStatusLabel(language, member.status)}',
+              style: textStyles.bodySans.copyWith(fontWeight: FontWeight.w600),
+            ),
+            Text(
+              '${language.translate('loyalty_balance')}: ${money(member.balance)}',
+              style: textStyles.captionSans.copyWith(
+                color: colors.textSecondary,
+              ),
+            ),
+            if (_paykPricing)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 6),
+                child: LinearProgressIndicator(),
+              )
+            else if (preview != null && preview.priced) ...[
+              const SizedBox(height: 6),
+              if (_couponCart.couponCents > 0)
+                Text(
+                  '${language.translate('loyalty_pos_coupon')}: −${money(_couponCart.coupon)}',
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.accentGreen,
+                  ),
+                ),
+              if (parts.paykCents > 0)
+                Text(
+                  '${language.translate('loyalty_pos_payk')}: −${money(parts.payk)}',
+                  style: textStyles.captionSans.copyWith(color: colors.brand),
+                ),
+              Text(
+                '${language.translate('cash_payk_money_due')}: ${money(parts.money)} · ${language.translate('loyalty_pos_earn')}: +${money(preview.earn)}',
+                style: textStyles.bodyMono.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text(
+                language.translate(
+                  preview.clientConfirmed
+                      ? 'loyalty_pos_confirmed'
+                      : 'loyalty_pos_wait',
+                ),
+                style: textStyles.captionSans.copyWith(
+                  color: preview.clientConfirmed
+                      ? colors.accentGreen
+                      : colors.textSecondary,
+                ),
+              ),
+              if (!_paykAcked) ...[
+                const SizedBox(height: 6),
+                Text(
+                  language.translate('loyalty_pos_changed'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.accentAmber,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() {
+                      _paykSeen = _seenOfPreview(preview);
+                      _paykAcked = true;
+                    }),
+                    child: Text(language.translate('loyalty_pos_ack')),
+                  ),
+                ),
+              ],
+              if (preview.canSuggestRound)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton(
+                    onPressed: preview.roundSuggested
+                        ? null
+                        : _suggestPaykRound,
+                    child: Text(
+                      preview.roundSuggested
+                          ? language.translate('loyalty_pos_round_sent')
+                          : language.translate(
+                              'loyalty_pos_suggest_round',
+                              params: {
+                                'burn': money(preview.roundBurn!),
+                                'cash': money(preview.roundCash!),
+                              },
+                            ),
+                    ),
+                  ),
+                ),
+            ],
+          ],
+          if (_paykError != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              language.resolveMessage(_paykError!),
+              style: textStyles.captionSans.copyWith(color: colors.accentRed),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

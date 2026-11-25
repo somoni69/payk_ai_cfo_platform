@@ -504,7 +504,7 @@ Widget _buildCrmHubTile(
                 color: colors.brand.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: Icon(icon, size: 19, color: colors.brand),
+              child: Icon(icon, size: 20, color: colors.brand),
             ),
             const SizedBox(height: 10),
             Text(
@@ -1037,7 +1037,7 @@ class _ClientsTab extends StatelessWidget {
                         alignment: Alignment.center,
                         child: Icon(
                           TablerIcons.users,
-                          size: 28,
+                          size: 24,
                           color: colors.textSecondary,
                         ),
                       ),
@@ -1501,7 +1501,7 @@ class _LoyaltyTab extends StatelessWidget {
               if (canWrite && pick.isNotEmpty)
                 TextButton.icon(
                   onPressed: () => showCrmBonusSheet(context, clients: pick),
-                  icon: const Icon(TablerIcons.plus, size: 15),
+                  icon: const Icon(TablerIcons.plus, size: 16),
                   label: Text(language.translate('crm_add_bonus')),
                   style: TextButton.styleFrom(
                     foregroundColor: colors.brand,
@@ -1589,7 +1589,7 @@ class _LoyaltyTab extends StatelessWidget {
                       alignment: Alignment.center,
                       child: Icon(
                         TablerIcons.gift,
-                        size: 26,
+                        size: 24,
                         color: colors.textSecondary,
                       ),
                     ),
@@ -2079,7 +2079,7 @@ class _ErrorBody extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(TablerIcons.alert_circle, size: 48, color: colors.accentRed),
+            Icon(TablerIcons.alert_circle, size: 40, color: colors.accentRed),
             const SizedBox(height: 16),
             Text(
               message,
