@@ -139,170 +139,188 @@ void main() {
     expect(isPaykQrCode('PAYK-L:xyz'), isTrue);
   });
 
-  test('loyalty program, member 360, raffles, claims, onec, and filters parse', () {
-    final state = LoyaltyProgramState.fromJson({
-      'program': {'id': 1, 'title': 'ПАЙК', 'slug': 'payk', 'enabled': true},
-      'config': {'hold_days': 14, 'code_digits': 6},
-      'welcome': {'done_at': null, 'pending': 12},
-      'terminals': [
-        {
-          'id': 2,
-          'name': 'Касса 1',
-          'format_code': 'SM',
-          'is_active': true,
-          'coin_enabled': true,
-          'pos_register_id': 9,
+  test(
+    'loyalty program, member 360, raffles, claims, onec, and filters parse',
+    () {
+      final state = LoyaltyProgramState.fromJson({
+        'program': {'id': 1, 'title': 'ПАЙК', 'slug': 'payk', 'enabled': true},
+        'config': {'hold_days': 14, 'code_digits': 6},
+        'welcome': {'done_at': null, 'pending': 12},
+        'terminals': [
+          {
+            'id': 2,
+            'name': 'Касса 1',
+            'format_code': 'SM',
+            'is_active': true,
+            'coin_enabled': true,
+            'pos_register_id': 9,
+          },
+        ],
+        'members': 8,
+      });
+      expect(state.program?.slug, 'payk');
+      expect(state.codeDigits, 6);
+      expect(state.welcomePending, 12);
+      expect(state.terminals.single.posRegisterId, 9);
+
+      final preview = LoyaltyPosState.fromJson({
+        'preview': {
+          'id': 5,
+          'state': 'pending',
+          'format': 'SM',
+          'amount': 100,
+          'amount_before_coupon': 110,
+          'mode': 'earn_burn',
+          'x': 2,
+          'v': 4,
+          'b': 4,
+          'r': 0.5,
+          'round_burn': 15,
+          'round_cash': 85,
+          'round_suggested': false,
+          'cash_to_pay': 95.5,
+          'client_confirmed': true,
+          'coupon': {
+            'applied': true,
+            'amount': 10,
+            'offer': 10,
+            'usable': true,
+          },
         },
-      ],
-      'members': 8,
-    });
-    expect(state.program?.slug, 'payk');
-    expect(state.codeDigits, 6);
-    expect(state.welcomePending, 12);
-    expect(state.terminals.single.posRegisterId, 9);
-
-    final preview = LoyaltyPosState.fromJson({
-      'preview': {
-        'id': 5,
-        'state': 'pending',
-        'format': 'SM',
-        'amount': 100,
-        'amount_before_coupon': 110,
-        'mode': 'earn_burn',
-        'x': 2,
-        'v': 4,
-        'b': 4,
-        'r': 0.5,
-        'round_burn': 15,
-        'round_cash': 85,
-        'round_suggested': false,
-        'cash_to_pay': 95.5,
-        'client_confirmed': true,
-        'coupon': {'applied': true, 'amount': 10, 'offer': 10, 'usable': true},
-      },
-      'member': {
-        'id': 3,
-        'first_name': 'Али',
-        'last_name': 'Р',
-        'phone': '992***',
-        'status': 2,
-        'balance': 12,
-        'segment': 'AB',
-        'is_regular': true,
-        'wholesale_flag': 'pending',
-        'sizes': {'shoe_size': '42', 'top_size': 'L'},
-      },
-    });
-    expect(preview.preview.priced, isTrue);
-    expect(preview.preview.canSuggestRound, isTrue);
-    expect(preview.preview.roundBurn, 15);
-    expect(preview.member.shoeSize, '42');
-    expect(preview.member.topSize, 'L');
-
-    final raffle = RaffleDetail.fromJson({
-      'id': 4,
-      'title': 'Весенний розыгрыш',
-      'prizes': 'iPhone',
-      'starts_on': '2026-11-01',
-      'ends_on': '2026-11-30',
-      'step_amount': 500,
-      'winners_count': 3,
-      'state': 'drawn',
-      'stats': {'codes': 120, 'cancelled': 2, 'members': 45},
-      'winners': [
-        {
-          'place': 1,
-          'code': 'PK-001',
-          'member_id': 3,
-          'name': 'Али',
+        'member': {
+          'id': 3,
+          'first_name': 'Али',
+          'last_name': 'Р',
           'phone': '992***',
+          'status': 2,
+          'balance': 12,
+          'segment': 'AB',
+          'is_regular': true,
+          'wholesale_flag': 'pending',
+          'sizes': {'shoe_size': '42', 'top_size': 'L'},
         },
-      ],
-    });
-    expect(raffle.raffle.hasCodes, isTrue);
-    expect(raffle.winners.single.code, 'PK-001');
+      });
+      expect(preview.preview.priced, isTrue);
+      expect(preview.preview.canSuggestRound, isTrue);
+      expect(preview.preview.roundBurn, 15);
+      expect(preview.member.shoeSize, '42');
+      expect(preview.member.topSize, 'L');
 
-    final claim = LoyaltyClaimsPage.fromJson({
-      'total': 1,
-      'open': 1,
-      'overdue': 1,
-      'items': [
-        {
-          'id': 11,
-          'member': {'id': 3, 'name': 'Али'},
-          'bill': {'id': 77, 'number': '104', 'ts': '2026-11-20', 'amount': 90},
-          'kind': 'not_mine',
-          'status': 'open',
-          'overdue': true,
+      final raffle = RaffleDetail.fromJson({
+        'id': 4,
+        'title': 'Весенний розыгрыш',
+        'prizes': 'iPhone',
+        'starts_on': '2026-11-01',
+        'ends_on': '2026-11-30',
+        'step_amount': 500,
+        'winners_count': 3,
+        'state': 'drawn',
+        'stats': {'codes': 120, 'cancelled': 2, 'members': 45},
+        'winners': [
+          {
+            'place': 1,
+            'code': 'PK-001',
+            'member_id': 3,
+            'name': 'Али',
+            'phone': '992***',
+          },
+        ],
+      });
+      expect(raffle.raffle.hasCodes, isTrue);
+      expect(raffle.winners.single.code, 'PK-001');
+
+      final claim = LoyaltyClaimsPage.fromJson({
+        'total': 1,
+        'open': 1,
+        'overdue': 1,
+        'items': [
+          {
+            'id': 11,
+            'member': {'id': 3, 'name': 'Али'},
+            'bill': {
+              'id': 77,
+              'number': '104',
+              'ts': '2026-11-20',
+              'amount': 90,
+            },
+            'kind': 'not_mine',
+            'status': 'open',
+            'overdue': true,
+          },
+        ],
+      });
+      expect(claim.open, 1);
+      expect(claim.items.single.billId, 77);
+
+      final onec = OnecApiState.fromJson({
+        'base_path': '/api/ext/1c/v1',
+        'keys': [
+          {
+            'id': 1,
+            'name': 'Магазин 1',
+            'prefix': 'pk_abc',
+            'created_at': '2026-11-20',
+          },
+        ],
+        'points': [
+          {
+            'id': 2,
+            'organization': 'ООО Пайк',
+            'shop': 'Точка 1',
+            'terminal_id': 5,
+            'created_at': '2026-11-20',
+          },
+        ],
+      });
+      expect(onec.keys.single.prefix, 'pk_abc');
+      expect(onec.points.single.terminalId, 5);
+
+      final query = MemberQuery(
+        status: 2,
+        purchase: const PurchaseCond(
+          target: 'group',
+          ref: 'dairy',
+          cond: 'class_a',
+          window: 90,
+          fmt: 'SM',
+        ),
+        noVisitDays: 21,
+      );
+      final bFilters = query.broadcastFilters();
+      expect(bFilters['status_level'], '2');
+      expect(bFilters['no_visit_days'], 21);
+      expect((bFilters['purchase'] as Map)['ref'], 'dairy');
+
+      final finance = LoyaltyFinanceSummary.fromJson({
+        'month': '2026-11',
+        'cost': 1250,
+        'pct': 0.045,
+        'threshold': 0.08,
+        'burned': 400,
+        'previous': {'month': '2026-10', 'cost': 900, 'pct': 0.04},
+        'liability': {
+          'balance': 5000,
+          'on_hold': 300,
+          'debt': 10,
+          'debtors': 1,
         },
-      ],
-    });
-    expect(claim.open, 1);
-    expect(claim.items.single.billId, 77);
+      });
+      expect(finance.balance, 5000);
+      expect(finance.onHold, 300);
 
-    final onec = OnecApiState.fromJson({
-      'base_path': '/api/ext/1c/v1',
-      'keys': [
-        {
-          'id': 1,
-          'name': 'Магазин 1',
-          'prefix': 'pk_abc',
-          'created_at': '2026-11-20',
-        },
-      ],
-      'points': [
-        {
-          'id': 2,
-          'organization': 'ООО Пайк',
-          'shop': 'Точка 1',
-          'terminal_id': 5,
-          'created_at': '2026-11-20',
-        },
-      ],
-    });
-    expect(onec.keys.single.prefix, 'pk_abc');
-    expect(onec.points.single.terminalId, 5);
-
-    final query = MemberQuery(
-      status: 2,
-      purchase: const PurchaseCond(
-        target: 'group',
-        ref: 'dairy',
-        cond: 'class_a',
-        window: 90,
-        fmt: 'SM',
-      ),
-      noVisitDays: 21,
-    );
-    final bFilters = query.broadcastFilters();
-    expect(bFilters['status_level'], '2');
-    expect(bFilters['no_visit_days'], 21);
-    expect((bFilters['purchase'] as Map)['ref'], 'dairy');
-
-    final finance = LoyaltyFinanceSummary.fromJson({
-      'month': '2026-11',
-      'cost': 1250,
-      'pct': 0.045,
-      'threshold': 0.08,
-      'burned': 400,
-      'previous': {'month': '2026-10', 'cost': 900, 'pct': 0.04},
-      'liability': {'balance': 5000, 'on_hold': 300, 'debt': 10, 'debtors': 1},
-    });
-    expect(finance.balance, 5000);
-    expect(finance.onHold, 300);
-
-    final lead = LeadRow.fromJson({
-      'id': 1,
-      'created_at': '2026-11-24T10:00:00Z',
-      'name': 'Фарход',
-      'phone': '+992900000000',
-      'status': 'new',
-      'ref': 'loyalty-app',
-      'showcase_title': 'Автоматизация магазина',
-    });
-    expect(lead.isFromApp, isTrue);
-    expect(lead.showcaseTitle, 'Автоматизация магазина');
-  });
+      final lead = LeadRow.fromJson({
+        'id': 1,
+        'created_at': '2026-11-24T10:00:00Z',
+        'name': 'Фарход',
+        'phone': '+992900000000',
+        'status': 'new',
+        'ref': 'loyalty-app',
+        'showcase_title': 'Автоматизация магазина',
+      });
+      expect(lead.isFromApp, isTrue);
+      expect(lead.showcaseTitle, 'Автоматизация магазина');
+    },
+  );
 
   test('showcase card keeps both languages', () {
     final card = ShowcaseCard.fromJson({

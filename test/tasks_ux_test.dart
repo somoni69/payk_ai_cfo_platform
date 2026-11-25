@@ -218,9 +218,7 @@ void main() {
         expect(find.text('Подписать акт сверки'), findsNothing);
 
         // Switch to «Мои» segment -> shows personal summary card and filters cleanly
-        final segmentedControl = find.byType(
-          LedgerSegmentedControl<dynamic>,
-        );
+        final segmentedControl = find.byType(LedgerSegmentedControl<dynamic>);
         expect(segmentedControl, findsNothing); // strongly typed enum
         await tester.tap(find.text('Мои').first);
         await tester.pumpAndSettle();

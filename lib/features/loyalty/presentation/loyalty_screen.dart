@@ -104,7 +104,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
         (data == null
             ? canManage
             : data.isDirector ||
-                data.can('loyalty-purchases', PermAction.view));
+                  data.can('loyalty-purchases', PermAction.view));
 
     final state = _state;
     final tabs = <_Tab>[

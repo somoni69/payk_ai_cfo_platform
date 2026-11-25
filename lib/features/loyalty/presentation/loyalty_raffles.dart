@@ -67,8 +67,7 @@ class _LoyaltyRafflesTabState extends State<LoyaltyRafflesTab> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      builder: (_) =>
-          _RaffleDetailSheet(id: row.id, canEdit: widget.canEdit),
+      builder: (_) => _RaffleDetailSheet(id: row.id, canEdit: widget.canEdit),
     );
     if (changed == true && mounted) await _load();
   }
@@ -555,12 +554,16 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
                                     await _load();
                                   }
                                 },
-                          child: Text(language.translate('loyalty_raffle_edit')),
+                          child: Text(
+                            language.translate('loyalty_raffle_edit'),
+                          ),
                         ),
                       if (raffle.state == 'ended' && raffle.codes > 0)
                         ElevatedButton(
                           onPressed: _busy ? null : _draw,
-                          child: Text(language.translate('loyalty_raffle_draw')),
+                          child: Text(
+                            language.translate('loyalty_raffle_draw'),
+                          ),
                         ),
                       if (!raffle.hasCodes)
                         TextButton(

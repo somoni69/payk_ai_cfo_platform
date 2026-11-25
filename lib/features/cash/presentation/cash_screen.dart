@@ -733,7 +733,9 @@ class _CashViewState extends State<CashView> with _CashViewMixin {
           totalExpense += tx.amount;
         }
       }
-      totalNet = isOpen ? shift.startingBalance + totalIncome - totalExpense : totalIncome - totalExpense;
+      totalNet = isOpen
+          ? shift.startingBalance + totalIncome - totalExpense
+          : totalIncome - totalExpense;
     }
 
     String money(double v) => '${oCcy.format(v)} $suffix';
@@ -963,10 +965,7 @@ class _CashViewState extends State<CashView> with _CashViewMixin {
                 gap: 10,
                 left: ElevatedButton.icon(
                   onPressed: () => _openCashSection(context, CashSection.pos),
-                  icon: const Icon(
-                    TablerIcons.scan,
-                    size: LedgerIconSize.md,
-                  ),
+                  icon: const Icon(TablerIcons.scan, size: LedgerIconSize.md),
                   label: Text(
                     language.translate('cash_sale_action'),
                     maxLines: 1,

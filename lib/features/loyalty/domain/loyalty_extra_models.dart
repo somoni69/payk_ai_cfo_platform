@@ -283,7 +283,9 @@ class SizeOffersPage {
 
   factory SizeOffersPage.fromJson(Map<String, dynamic> json) {
     return SizeOffersPage(
-      items: [for (final m in _mapList(json['items'])) SizeOfferRow.fromJson(m)],
+      items: [
+        for (final m in _mapList(json['items'])) SizeOfferRow.fromJson(m),
+      ],
       nextBeforeId: _optInt(json['next_before_id']),
       serverNow: _optStr(json['server_now']),
     );
@@ -1191,9 +1193,7 @@ class LoyaltyBroadcastRow {
       textRu: _optStr(json['text_ru']),
       textTj: _optStr(json['text_tj']),
       recipients: jsonInt(json['recipients']),
-      delivered: {
-        for (final e in rawDel.entries) e.key: jsonInt(e.value),
-      },
+      delivered: {for (final e in rawDel.entries) e.key: jsonInt(e.value)},
     );
   }
 }
@@ -1434,7 +1434,9 @@ class OnecLogPage {
 
   factory OnecLogPage.fromJson(Map<String, dynamic> json) {
     return OnecLogPage(
-      items: [for (final m in _mapList(json['items'])) OnecLogEntry.fromJson(m)],
+      items: [
+        for (final m in _mapList(json['items'])) OnecLogEntry.fromJson(m),
+      ],
       more: json['more'] == true,
       keepDays: jsonInt(json['keep_days']),
     );
@@ -1744,7 +1746,16 @@ class LoyaltyDebtsReport {
 class LoyaltySuspiciousReport {
   const LoyaltySuspiciousReport({required this.items});
 
-  final List<({String kind, String day, String name, String phone, double? amount, int? count})>
+  final List<
+    ({
+      String kind,
+      String day,
+      String name,
+      String phone,
+      double? amount,
+      int? count,
+    })
+  >
   items;
 
   factory LoyaltySuspiciousReport.fromJson(Map<String, dynamic> json) {
@@ -1802,7 +1813,11 @@ class LoyaltyOnecChecksReport {
 }
 
 class PosRegisterLite {
-  const PosRegisterLite({required this.id, required this.name, this.isActive = true});
+  const PosRegisterLite({
+    required this.id,
+    required this.name,
+    this.isActive = true,
+  });
 
   final int id;
   final String name;

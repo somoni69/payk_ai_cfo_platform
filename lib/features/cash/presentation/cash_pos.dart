@@ -194,9 +194,7 @@ class _CashPosViewState extends State<CashPosView> {
       if (!mounted || _paykPos?.preview.id != current.preview.id) return;
       if (next.preview.state == 'cancelled') {
         _dropPayk(
-          error: context.read<LanguageCubit>().translate(
-            'cash_payk_cancelled',
-          ),
+          error: context.read<LanguageCubit>().translate('cash_payk_cancelled'),
         );
         return;
       }
@@ -275,9 +273,7 @@ class _CashPosViewState extends State<CashPosView> {
     if (link == null || !link.available || link.terminalId == null) {
       setState(
         () => _paykError = language.translate(
-          link?.programOff == true
-              ? 'loyalty_pos_off'
-              : 'cash_payk_not_linked',
+          link?.programOff == true ? 'loyalty_pos_off' : 'cash_payk_not_linked',
         ),
       );
       return;
@@ -296,7 +292,9 @@ class _CashPosViewState extends State<CashPosView> {
         terminalId: link.terminalId!,
         code: code,
       );
-      if (old != null && old.preview.id != next.preview.id && old.preview.isOpen) {
+      if (old != null &&
+          old.preview.id != next.preview.id &&
+          old.preview.isOpen) {
         repo.cancelPreview(old.preview.id).catchError((_) {});
       }
       if (!mounted) return;

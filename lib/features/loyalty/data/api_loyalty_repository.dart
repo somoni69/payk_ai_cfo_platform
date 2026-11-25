@@ -580,20 +580,18 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
   // ---------------------------------------------------------------- акции по размерам
 
   @override
-  Future<SizeOffersPage> sizeOffers({
-    required String status,
-    int? beforeId,
-  }) => _call(() async {
-    final response = await _dio.get<dynamic>(
-      '/loyalty/size-offers',
-      queryParameters: {
-        'status': status,
-        'limit': 50,
-        if (beforeId != null) 'before_id': beforeId,
-      },
-    );
-    return SizeOffersPage.fromJson(_map(response.data));
-  }, fallback: ErrorKeys.loadFailed);
+  Future<SizeOffersPage> sizeOffers({required String status, int? beforeId}) =>
+      _call(() async {
+        final response = await _dio.get<dynamic>(
+          '/loyalty/size-offers',
+          queryParameters: {
+            'status': status,
+            'limit': 50,
+            if (beforeId != null) 'before_id': beforeId,
+          },
+        );
+        return SizeOffersPage.fromJson(_map(response.data));
+      }, fallback: ErrorKeys.loadFailed);
 
   @override
   Future<SizeOfferDetail> sizeOffer(int id) => _call(() async {

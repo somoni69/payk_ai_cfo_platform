@@ -255,98 +255,98 @@ class _MoreScreenState extends State<MoreScreen> {
               padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                    // Профиль пользователя
-                    _buildProfileCard(),
-                    const SizedBox(height: 16),
+                  // Профиль пользователя
+                  _buildProfileCard(),
+                  const SizedBox(height: 16),
 
-                    // Безопасность и настройки
-                    if (_biometricKind != BiometricKind.none) ...[
-                      Text(
-                        context.translate('more_access_settings'),
-                        style: textStyles.bodySans.copyWith(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 15,
-                        ),
+                  // Безопасность и настройки
+                  if (_biometricKind != BiometricKind.none) ...[
+                    Text(
+                      context.translate('more_access_settings'),
+                      style: textStyles.bodySans.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
                       ),
-                      const SizedBox(height: 6),
-                      Container(
-                        decoration: BoxDecoration(
-                          color: colors.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: colors.border),
-                        ),
-                        child: _buildSettingsToggleRow(
-                          icon: _getBiometricIcon(),
-                          title: _getBiometricTitle(context),
-                          value: _biometricEnabled,
-                          onChanged: _onBiometricToggleChanged,
-                        ),
+                    ),
+                    const SizedBox(height: 6),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: colors.border),
                       ),
-                      const SizedBox(height: 12),
-                    ],
+                      child: _buildSettingsToggleRow(
+                        icon: _getBiometricIcon(),
+                        title: _getBiometricTitle(context),
+                        value: _biometricEnabled,
+                        onChanged: _onBiometricToggleChanged,
+                      ),
+                    ),
                     const SizedBox(height: 12),
-                    ExpansibleWidget<String>.selection(
-                      cardPadding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 6,
-                      ),
-                      tilePadding: EdgeInsets.zero,
-                      title: Row(
-                        children: [
-                          Icon(
-                            TablerIcons.language,
-                            color: colors.brand,
-                            size: 20,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              context.translate('language'),
-                              style: textStyles.bodySans,
-                            ),
-                          ),
-                        ],
-                      ),
-                      subtitle: Text(
-                        currentLanguageLabel,
-                        style: textStyles.captionSans.copyWith(
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      items: const ['ru', 'tg'],
-                      selectedValue: locale.languageCode,
-                      itemLabelBuilder: (code) => code == 'tg'
-                          ? context.translate('language_tajik')
-                          : context.translate('language_russian'),
-                      onSelected: (val) {
-                        context.read<LanguageCubit>().setLanguage(val);
-                      },
+                  ],
+                  const SizedBox(height: 12),
+                  ExpansibleWidget<String>.selection(
+                    cardPadding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 6,
                     ),
-                    const SizedBox(height: 16),
-
-                    if (!widget.settingsOnly && role != null)
-                      ..._buildGroupedModules(role),
-
-                    OutlinedButton(
-                      onPressed: () {
-                        context.read<AuthBloc>().add(LogoutRequested());
-                      },
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: colors.accentRed,
-                        side: BorderSide(
-                          color: colors.accentRed.withValues(alpha: 0.5),
+                    tilePadding: EdgeInsets.zero,
+                    title: Row(
+                      children: [
+                        Icon(
+                          TablerIcons.language,
+                          color: colors.brand,
+                          size: 20,
                         ),
-                      ),
-                      child: Text(context.translate('logout')),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            context.translate('language'),
+                            style: textStyles.bodySans,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 8),
-                  ]),
-                ),
+                    subtitle: Text(
+                      currentLanguageLabel,
+                      style: textStyles.captionSans.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    items: const ['ru', 'tg'],
+                    selectedValue: locale.languageCode,
+                    itemLabelBuilder: (code) => code == 'tg'
+                        ? context.translate('language_tajik')
+                        : context.translate('language_russian'),
+                    onSelected: (val) {
+                      context.read<LanguageCubit>().setLanguage(val);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  if (!widget.settingsOnly && role != null)
+                    ..._buildGroupedModules(role),
+
+                  OutlinedButton(
+                    onPressed: () {
+                      context.read<AuthBloc>().add(LogoutRequested());
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.accentRed,
+                      side: BorderSide(
+                        color: colors.accentRed.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Text(context.translate('logout')),
+                  ),
+                  const SizedBox(height: 8),
+                ]),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
-      );
+      ),
+    );
     // Внутри нижней панели жест «Назад» обрабатывает ShellScreen
     // (сперва возвращает на «Панель», затем закрывает приложение).
     if (!widget.settingsOnly && !ownerAtRoot) {

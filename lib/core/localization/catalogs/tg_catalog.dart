@@ -2859,7 +2859,8 @@ const Map<String, String> kTajikCatalog = {
   'loyalty_size_claimed': 'Гирифтанд',
   'loyalty_size_issued': 'Дода шуд',
   'loyalty_size_sold_out': 'Фурӯхта шуд қайд кардан',
-  'loyalty_size_sold_out_confirm': 'Аксия баста мешавад, муштариён дигар рамз гирифта наметавонанд.',
+  'loyalty_size_sold_out_confirm':
+      'Аксия баста мешавад, муштариён дигар рамз гирифта наметавонанд.',
   'loyalty_size_sizes': 'Андозаҳо',
   'loyalty_size_one': 'Андоза',
   'loyalty_size_price_original': 'Нархи муқаррарӣ',
@@ -2883,7 +2884,8 @@ const Map<String, String> kTajikCatalog = {
   'loyalty_size_err_price_too_big': 'Нарх аз 10 000 000 зиёд аст',
   'loyalty_size_err_price_required': 'Барои фурӯши фаврӣ ҳар ду нарх лозим аст',
   'loyalty_size_err_price_need_original': 'Аввал нархи муқаррариро ворид кунед',
-  'loyalty_size_err_price_not_lower': 'Нарх барои худиҳо бояд аз нархи муқаррарӣ пасттар бошад',
+  'loyalty_size_err_price_not_lower':
+      'Нарх барои худиҳо бояд аз нархи муқаррарӣ пасттар бошад',
   'loyalty_offer_code_btn': 'Рамзи аксия',
   'loyalty_offer_code_title': 'Санҷиши рамзи аксия',
   'loyalty_offer_code_hint': 'Рамзи аксия (6 аломат)',
@@ -2912,7 +2914,8 @@ const Map<String, String> kTajikCatalog = {
   'loyalty_raffle_members_count': 'иштирокчиён: {n}',
   'loyalty_raffle_codes_title': 'Промокодҳо',
   'loyalty_raffle_draw': 'Бозӣ гузаронидан',
-  'loyalty_raffle_draw_confirm': 'Ғолибонро тасодуфан интихоб кунем? Ин амалро баргардонидан мумкин нест.',
+  'loyalty_raffle_draw_confirm':
+      'Ғолибонро тасодуфан интихоб кунем? Ин амалро баргардонидан мумкин нест.',
   'loyalty_raffle_delete_confirm': 'Бозиро бе рамзҳои додашуда нест кунем?',
   'loyalty_raffle_state_upcoming': 'Ба наздикӣ',
   'loyalty_raffle_state_active': 'Идома дорад',
@@ -3011,7 +3014,8 @@ const Map<String, String> kTajikCatalog = {
   'loyalty_cfg_keep_cashback': 'Кешбэк аз бақия ҳангоми ҳар сарф',
   'loyalty_cfg_round_step': 'Қадами «Бе бақия» (смн, 0 — хомӯш)',
   'loyalty_cfg_burn_min': 'Сарфи минималӣ (смн)',
-  'loyalty_cfg_ref_first_bonus': 'Бонус ба даъваткунанда барои хариди 1-уми дӯст',
+  'loyalty_cfg_ref_first_bonus':
+      'Бонус ба даъваткунанда барои хариди 1-уми дӯст',
   'loyalty_cfg_ref_first_min': 'Чеки мин. дӯст барои бонус (смн)',
   'loyalty_cfg_ref_months': 'Муҳлати рефералӣ (моҳ)',
   'loyalty_cfg_code_digits': 'Рақамҳо дар рамзи муштарӣ',
@@ -3075,12 +3079,17 @@ const Map<String, String> kTajikCatalog = {
   'cash_return_coupon_restored': 'Купони зодрӯз ба муштарӣ бармегардад',
   'cash_return_coupon_expired': 'Купони зодрӯз сӯхт (муҳлат гузашт)',
   'cash_return_coupon_prorated': 'Ҳиссаи купон мутаносибан бекор мешавад',
-  'cash_loyalty_note_claimed': 'Чеки ПАЙК аллакай аз рӯи муроҷиат бекор шудааст — ҳиссаи ПАЙК бо пул дода намешавад.',
-  'cash_loyalty_note_deleted': 'Муштарӣ аккаунти ПАЙК-ро нест кардааст — амалиёти бонус иҷро нашуд.',
-  'cash_loyalty_note_program_off': 'Барномаи ПАЙК хомӯш аст — кешбэк барои иваз ҳисоб нашуд.',
-  'cash_loyalty_note_no_terminal': 'Касса ба терминали ПАЙК пайваст нест — кешбэк барои иваз ҳисоб нашуд.',
+  'cash_loyalty_note_claimed':
+      'Чеки ПАЙК аллакай аз рӯи муроҷиат бекор шудааст — ҳиссаи ПАЙК бо пул дода намешавад.',
+  'cash_loyalty_note_deleted':
+      'Муштарӣ аккаунти ПАЙК-ро нест кардааст — амалиёти бонус иҷро нашуд.',
+  'cash_loyalty_note_program_off':
+      'Барномаи ПАЙК хомӯш аст — кешбэк барои иваз ҳисоб нашуд.',
+  'cash_loyalty_note_no_terminal':
+      'Касса ба терминали ПАЙК пайваст нест — кешбэк барои иваз ҳисоб нашуд.',
   'cash_loyalty_note_no_bill': 'Чеки алоқаманди ПАЙК ёфт нашуд.',
-  'loyalty_crm_not_member': 'Муштарӣ дар барномаи ПАЙК ба қайд гирифта нашудааст',
+  'loyalty_crm_not_member':
+      'Муштарӣ дар барномаи ПАЙК ба қайд гирифта нашудааст',
   'loyalty_finance_title': 'Вафодории «ПАЙК»',
   'leads_from_app': 'Аз барномаи «ПАЙК»',
   'tasks_seg_overview': 'Хулоса',

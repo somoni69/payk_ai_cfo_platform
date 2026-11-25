@@ -219,7 +219,8 @@ class ReceiptLoyalty {
     final bill = _map(json['bill']);
     final src = bill ?? json;
     final member = _map(json['member']);
-    final name = member?['name']?.toString() ?? member?['first_name']?.toString();
+    final name =
+        member?['name']?.toString() ?? member?['first_name']?.toString();
     return ReceiptLoyalty(
       billId: _int(json['bill_id'] ?? src['id']),
       memberName: name,

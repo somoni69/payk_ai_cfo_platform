@@ -291,7 +291,9 @@ void main() {
         );
 
         await tester.pumpWidget(
-          wrap(const WarehouseSectionScreen(section: WarehouseSection.analysis)),
+          wrap(
+            const WarehouseSectionScreen(section: WarehouseSection.analysis),
+          ),
         );
         await tester.pumpAndSettle();
 

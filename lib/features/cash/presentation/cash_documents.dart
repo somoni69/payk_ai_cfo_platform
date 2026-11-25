@@ -315,10 +315,7 @@ class _CashReceiptsViewState extends State<CashReceiptsView> {
                           const SizedBox(height: 8),
                           for (var i = 0; i < result!.bills.length; i++) ...[
                             if (i > 0)
-                              Divider(
-                                height: 1,
-                                color: sheetCtx.colors.border,
-                              ),
+                              Divider(height: 1, color: sheetCtx.colors.border),
                             InkWell(
                               onTap: () => Navigator.pop(
                                 sheetCtx,
@@ -815,10 +812,7 @@ class _ReceiptSheetState extends State<_ReceiptSheet> {
             ? Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _buildDocSheetHeader(
-                    context,
-                    title: '№${widget.id}',
-                  ),
+                  _buildDocSheetHeader(context, title: '№${widget.id}'),
                   Icon(
                     TablerIcons.alert_triangle,
                     size: LedgerIconSize.empty,
@@ -972,8 +966,7 @@ class _ReceiptSheetState extends State<_ReceiptSheet> {
                     child: Column(
                       children: [
                         for (var i = 0; i < receipt.lines.length; i++) ...[
-                          if (i > 0)
-                            Divider(height: 1, color: colors.border),
+                          if (i > 0) Divider(height: 1, color: colors.border),
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             child: Row(

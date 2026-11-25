@@ -31,7 +31,8 @@ import 'package:payk_ai_cfo_platform/features/tasks/domain/tasks_repository.dart
 import 'package:payk_ai_cfo_platform/features/warehouse/domain/warehouse_repository.dart';
 import 'package:payk_ai_cfo_platform/presentation/widgets/liquid_glass_split_bottom_bar.dart';
 
-class _MockAuthBloc extends MockBloc<AuthEvent, AuthState> implements AuthBloc {}
+class _MockAuthBloc extends MockBloc<AuthEvent, AuthState>
+    implements AuthBloc {}
 
 class _MockFinanceRepository extends Mock implements FinanceRepository {}
 
@@ -41,7 +42,8 @@ class _MockTasksRepository extends Mock implements TasksRepository {}
 
 class _MockWarehouseRepository extends Mock implements WarehouseRepository {}
 
-class _MockPermissionsRepository extends Mock implements PermissionsRepository {}
+class _MockPermissionsRepository extends Mock
+    implements PermissionsRepository {}
 
 class _MockNotificationsRepository extends Mock
     implements NotificationsRepository {}
@@ -147,10 +149,7 @@ void main() {
     );
     when(() => notificationsRepo.getUnreadCount()).thenAnswer((_) async => 2);
     when(
-      () => assistantRepo.getAdvice(
-        any(),
-        lang: any(named: 'lang'),
-      ),
+      () => assistantRepo.getAdvice(any(), lang: any(named: 'lang')),
     ).thenAnswer(
       (_) async => const AdviceResponse(
         status: 'ready',

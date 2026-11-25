@@ -659,12 +659,17 @@ class _TasksViewState extends State<TasksView> with _TasksViewMixin {
       for (final t in state.assignedToMe) t.id,
     };
     final myTasksCount = myIds.length;
-    final myOverdueCount = [
-      ...state.myTasks,
-      ...state.assignedToMe.where(
-        (t) => state.myTasks.every((m) => m.id != t.id),
-      ),
-    ].where((t) => t.dueDate.isBefore(now) && t.status != TaskStatus.done).length;
+    final myOverdueCount =
+        [
+              ...state.myTasks,
+              ...state.assignedToMe.where(
+                (t) => state.myTasks.every((m) => m.id != t.id),
+              ),
+            ]
+            .where(
+              (t) => t.dueDate.isBefore(now) && t.status != TaskStatus.done,
+            )
+            .length;
 
     // Sort so unfinished overdue / urgent tasks appear first in "Urgent & recent"
     final prioritizedTasks = List<Task>.from(state.tasks)
@@ -933,10 +938,7 @@ class _TasksViewState extends State<TasksView> with _TasksViewMixin {
                 gap: 10,
                 left: ElevatedButton.icon(
                   onPressed: () => _showPersonalTaskSheet(context),
-                  icon: const Icon(
-                    TablerIcons.plus,
-                    size: LedgerIconSize.md,
-                  ),
+                  icon: const Icon(TablerIcons.plus, size: LedgerIconSize.md),
                   label: Text(
                     language.translate('tasks_fab_personal'),
                     maxLines: 1,
@@ -966,10 +968,7 @@ class _TasksViewState extends State<TasksView> with _TasksViewMixin {
                 width: double.infinity,
                 child: ElevatedButton.icon(
                   onPressed: () => _showPersonalTaskSheet(context),
-                  icon: const Icon(
-                    TablerIcons.plus,
-                    size: LedgerIconSize.md,
-                  ),
+                  icon: const Icon(TablerIcons.plus, size: LedgerIconSize.md),
                   label: Text(
                     language.translate('tasks_my_new'),
                     maxLines: 1,

@@ -116,9 +116,7 @@ Future<void> _shareWarehousePdfBytes(
     );
     await file.writeAsBytes(bytes);
     await SharePlus.instance.share(
-      ShareParams(
-        files: [XFile(file.path, mimeType: 'application/pdf')],
-      ),
+      ShareParams(files: [XFile(file.path, mimeType: 'application/pdf')]),
     );
   } catch (e) {
     if (!context.mounted) return;
@@ -219,9 +217,7 @@ class _WarehouseViewState extends State<WarehouseView> {
         if (state.errorMessage != null) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(
-                localeCubit.translateMessage(state.errorMessage!),
-              ),
+              content: Text(localeCubit.translateMessage(state.errorMessage!)),
               backgroundColor: colors.accentRed,
             ),
           );
@@ -241,17 +237,11 @@ class _WarehouseViewState extends State<WarehouseView> {
             ) =>
               localeCubit.translate(
                 'cash_shift_closed_diff',
-                params: {
-                  'diff': diffFormatted,
-                  'expected': expectedFormatted,
-                },
+                params: {'diff': diffFormatted, 'expected': expectedFormatted},
               ),
           };
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(text),
-              backgroundColor: colors.accentGreen,
-            ),
+            SnackBar(content: Text(text), backgroundColor: colors.accentGreen),
           );
         } else if (state.successMessage != null) {
           final raw = state.successMessage!;
@@ -260,10 +250,7 @@ class _WarehouseViewState extends State<WarehouseView> {
               ? localeCubit.translate(parts[0], params: {'count': parts[1]})
               : localeCubit.translateMessage(raw);
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(text),
-              backgroundColor: colors.accentGreen,
-            ),
+            SnackBar(content: Text(text), backgroundColor: colors.accentGreen),
           );
         }
       },
@@ -522,9 +509,7 @@ class _WarehouseViewState extends State<WarehouseView> {
         ? state.summary.productsCount
         : state.products.length;
     final totalValue = state.summary.totalStockValue;
-    final outOfStockCount = state.products
-        .where((p) => p.stockQty <= 0)
-        .length;
+    final outOfStockCount = state.products.where((p) => p.stockQty <= 0).length;
     final lowStockCount = state.products.where((p) {
       if (p.stockQty <= 0) return false;
       return p.minStock != null ? p.stockQty <= p.minStock! : p.stockQty <= 5;
@@ -637,10 +622,8 @@ class _WarehouseViewState extends State<WarehouseView> {
           children: [
             // 1. Unified Stock Value Hero (mirrors Панель, Касса, Задачи)
             LedgerHero(
-              onTap: () => _selectTab(
-                _WarehouseHomeTab.products,
-                lowStockOnly: false,
-              ),
+              onTap: () =>
+                  _selectTab(_WarehouseHomeTab.products, lowStockOnly: false),
               label: localeCubit.translate('warehouse_stats_value'),
               value: localeCubit.translate(
                 'warehouse_amount_tjs',
@@ -760,10 +743,7 @@ class _WarehouseViewState extends State<WarehouseView> {
                 gap: 10,
                 left: ElevatedButton.icon(
                   onPressed: () => _showAddProductDialog(context),
-                  icon: const Icon(
-                    TablerIcons.plus,
-                    size: LedgerIconSize.md,
-                  ),
+                  icon: const Icon(TablerIcons.plus, size: LedgerIconSize.md),
                   label: Text(
                     localeCubit.translate('warehouse_add_product_btn'),
                     maxLines: 1,
@@ -1795,10 +1775,7 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       onPressed: _resetFilters,
-                      icon: const Icon(
-                        TablerIcons.x,
-                        size: LedgerIconSize.sm,
-                      ),
+                      icon: const Icon(TablerIcons.x, size: LedgerIconSize.sm),
                       label: Text(
                         localeCubit.translate('warehouse_filters_reset'),
                       ),
@@ -2033,9 +2010,7 @@ class _WarehouseFilterChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: selected ? activeBg : colors.border,
-            ),
+            border: Border.all(color: selected ? activeBg : colors.border),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2297,12 +2272,7 @@ Widget _buildBatchesTab(
     child: ListView(
       primary: false,
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(
-        16,
-        12,
-        16,
-        16 + kLiquidNavClearance,
-      ),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16 + kLiquidNavClearance),
       children: [
         LedgerCard(
           borderRadius: 12,
@@ -2340,10 +2310,7 @@ Widget _buildBatchesTab(
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     onPressed: () => _showAddBatchDialog(context),
-                    icon: const Icon(
-                      TablerIcons.plus,
-                      size: LedgerIconSize.md,
-                    ),
+                    icon: const Icon(TablerIcons.plus, size: LedgerIconSize.md),
                     label: Text(
                       localeCubit.translate('warehouse_add_batch_btn'),
                       maxLines: 1,

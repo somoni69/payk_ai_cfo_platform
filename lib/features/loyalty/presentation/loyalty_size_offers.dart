@@ -613,10 +613,7 @@ class _CreateSizeOfferSheetState extends State<_CreateSizeOfferSheet> {
       child: ListView(
         shrinkWrap: true,
         children: [
-          Text(
-            language.translate('loyalty_size_create'),
-            style: text.h2Sans,
-          ),
+          Text(language.translate('loyalty_size_create'), style: text.h2Sans),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -972,12 +969,16 @@ class _OfferCodeSheetState extends State<_OfferCodeSheet> {
               ),
               const SizedBox(height: 8),
             ],
-            Text(view.offerTitle, style: text.bodySans.copyWith(fontWeight: FontWeight.w700)),
+            Text(
+              view.offerTitle,
+              style: text.bodySans.copyWith(fontWeight: FontWeight.w700),
+            ),
             Text(
               [
                 loyaltyOfferTypeLabel(language, view.offerType),
                 loyaltySizeCategoryLabel(language, view.offerCategory),
-                if (view.size != null) '${language.translate('loyalty_size_one')}: ${view.size}',
+                if (view.size != null)
+                  '${language.translate('loyalty_size_one')}: ${view.size}',
               ].join(' · '),
             ),
             if (view.originalPrice != null || view.discountPrice != null)

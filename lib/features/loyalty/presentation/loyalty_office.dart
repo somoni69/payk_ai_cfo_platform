@@ -96,15 +96,16 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
   }
 
   Future<void> _pickPurchaseFilter() async {
-    final res = await showModalBottomSheet<({PurchaseCond? cond, int? noVisit})>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _PurchaseFilterSheet(
-        initial: _purchase,
-        initialNoVisitDays: _noVisitDays,
-      ),
-    );
+    final res =
+        await showModalBottomSheet<({PurchaseCond? cond, int? noVisit})>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          builder: (_) => _PurchaseFilterSheet(
+            initial: _purchase,
+            initialNoVisitDays: _noVisitDays,
+          ),
+        );
     if (res == null || !mounted) return;
     setState(() {
       _purchase = res.cond;
@@ -600,7 +601,12 @@ class _PurchaseFilterSheetState extends State<_PurchaseFilterSheet> {
           Wrap(
             spacing: 6,
             children: [
-              for (final c in const ['bought', 'not_bought', 'class_a', 'regular'])
+              for (final c in const [
+                'bought',
+                'not_bought',
+                'class_a',
+                'regular',
+              ])
                 ChoiceChip(
                   label: Text(loyaltyPurchaseCondLabel(language, c)),
                   selected: _cond == c,
@@ -1058,7 +1064,8 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     );
-    String pct(double? v) => v == null ? '—' : '${(v * 100).toStringAsFixed(1)}%';
+    String pct(double? v) =>
+        v == null ? '—' : '${(v * 100).toStringAsFixed(1)}%';
 
     final sections = <(String, String)>[
       ('overview', language.translate('loyalty_rep_overview')),
@@ -1115,20 +1122,54 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
               style: TextStyle(color: colors.accentRed),
             )
           else if (_section == 'overview' && _dashboard != null) ...[
-            kv(language.translate('loyalty_stat_members'), '${_dashboard!.membersTotal}'),
-            kv(language.translate('loyalty_reports_new'), '${_dashboard!.membersNew}'),
-            kv(language.translate('loyalty_reports_bills'), '${_dashboard!.billsCount}'),
-            kv(language.translate('loyalty_reports_amount'), money(_dashboard!.billsAmount)),
-            kv(language.translate('loyalty_reports_average'), money(_dashboard!.billsAverage)),
-            kv(language.translate('loyalty_reports_accrued'), money(_dashboard!.accrued)),
-            kv(language.translate('loyalty_reports_burned'), money(_dashboard!.burned)),
-            kv(language.translate('loyalty_reports_liability'), money(_dashboard!.balance)),
+            kv(
+              language.translate('loyalty_stat_members'),
+              '${_dashboard!.membersTotal}',
+            ),
+            kv(
+              language.translate('loyalty_reports_new'),
+              '${_dashboard!.membersNew}',
+            ),
+            kv(
+              language.translate('loyalty_reports_bills'),
+              '${_dashboard!.billsCount}',
+            ),
+            kv(
+              language.translate('loyalty_reports_amount'),
+              money(_dashboard!.billsAmount),
+            ),
+            kv(
+              language.translate('loyalty_reports_average'),
+              money(_dashboard!.billsAverage),
+            ),
+            kv(
+              language.translate('loyalty_reports_accrued'),
+              money(_dashboard!.accrued),
+            ),
+            kv(
+              language.translate('loyalty_reports_burned'),
+              money(_dashboard!.burned),
+            ),
+            kv(
+              language.translate('loyalty_reports_liability'),
+              money(_dashboard!.balance),
+            ),
             if (_dashboard!.onHold > 0)
-              kv(language.translate('loyalty_on_hold'), money(_dashboard!.onHold)),
+              kv(
+                language.translate('loyalty_on_hold'),
+                money(_dashboard!.onHold),
+              ),
             kv(language.translate('loyalty_debt'), money(_dashboard!.debt)),
-            kv(language.translate('loyalty_pos_coupon'), money(_dashboard!.couponUsed)),
-            kv(language.translate('loyalty_reports_dob'), money(_dashboard!.dobBonus)),
-            if (_dashboard!.welcomeBonusCount > 0 || _dashboard!.welcomeBonusAmount > 0)
+            kv(
+              language.translate('loyalty_pos_coupon'),
+              money(_dashboard!.couponUsed),
+            ),
+            kv(
+              language.translate('loyalty_reports_dob'),
+              money(_dashboard!.dobBonus),
+            ),
+            if (_dashboard!.welcomeBonusCount > 0 ||
+                _dashboard!.welcomeBonusAmount > 0)
               kv(
                 language.translate('loyalty_welcome_gift'),
                 '${money(_dashboard!.welcomeBonusAmount)} (${_dashboard!.welcomeBonusCount})',
@@ -1145,7 +1186,15 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
                 runSpacing: 8,
                 children: [
                   for (final code in const [
-                    'AA', 'AB', 'AC', 'BA', 'BB', 'BC', 'CA', 'CB', 'CC',
+                    'AA',
+                    'AB',
+                    'AC',
+                    'BA',
+                    'BB',
+                    'BC',
+                    'CA',
+                    'CB',
+                    'CC',
                   ])
                     if (_dashboard!.segments.containsKey(code))
                       Chip(label: Text('$code ${_dashboard!.segments[code]}')),
@@ -1292,8 +1341,14 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
               ],
             ),
             const SizedBox(height: 8),
-            kv('1С', '${_onecChecks!.onecChecks} / ${_onecChecks!.onecReturns}'),
-            kv(language.translate('loyalty_rep_matched'), '${_onecChecks!.matched}'),
+            kv(
+              '1С',
+              '${_onecChecks!.onecChecks} / ${_onecChecks!.onecReturns}',
+            ),
+            kv(
+              language.translate('loyalty_rep_matched'),
+              '${_onecChecks!.matched}',
+            ),
             kv(
               language.translate('loyalty_rep_mismatch'),
               '${_onecChecks!.amountMismatch}',

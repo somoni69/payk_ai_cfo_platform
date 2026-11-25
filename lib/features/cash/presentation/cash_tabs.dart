@@ -94,7 +94,10 @@ extension _CashTabBuilders on _CashViewMixin {
               TextButton(
                 onPressed: () => _clearFilters(context),
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
@@ -269,10 +272,7 @@ extension _CashTabBuilders on _CashViewMixin {
               const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: () => _clearFilters(context),
-                icon: const Icon(
-                  TablerIcons.refresh,
-                  size: LedgerIconSize.md,
-                ),
+                icon: const Icon(TablerIcons.refresh, size: LedgerIconSize.md),
                 label: Text(language.translate('cash_filters_reset')),
               ),
             ],

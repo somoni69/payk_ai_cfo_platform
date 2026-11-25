@@ -268,9 +268,7 @@ class _ClaimDetailSheetState extends State<_ClaimDetailSheet> {
     final text = context.textStyles;
     final row = widget.row;
     final canReverse =
-        row.kind == 'not_mine' &&
-        _decision == 'accepted' &&
-        row.billId != null;
+        row.kind == 'not_mine' && _decision == 'accepted' && row.billId != null;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -293,10 +291,7 @@ class _ClaimDetailSheetState extends State<_ClaimDetailSheet> {
             '${formatLocalizedNumber(context, row.billAmount, minimumFractionDigits: 2, maximumFractionDigits: 2)} · ${row.billTs}',
             style: text.captionSans.copyWith(color: colors.textSecondary),
           ),
-          if (row.text != null) ...[
-            const SizedBox(height: 8),
-            Text(row.text!),
-          ],
+          if (row.text != null) ...[const SizedBox(height: 8), Text(row.text!)],
           if (_loadingReceipt)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),

@@ -40,23 +40,16 @@ extension _TasksMyTab on _TasksViewMixin {
       applyProjectFilter: false,
     );
 
-    final totalMyOverdue = [
-      ...allPersonal,
-      ...allAssigned,
-      ...allMineOther,
-    ].where((t) => t.dueDate.isBefore(now) && t.status != TaskStatus.done).length;
+    final totalMyOverdue = [...allPersonal, ...allAssigned, ...allMineOther]
+        .where((t) => t.dueDate.isBefore(now) && t.status != TaskStatus.done)
+        .length;
 
     return RefreshIndicator(
       onRefresh: () => _refreshTasks(context),
       child: ListView(
         primary: false,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
-          16,
-          6,
-          16,
-          16 + kLiquidNavClearance,
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 16 + kLiquidNavClearance),
         children: [
           if (embedded) ...[
             LedgerCard(
@@ -568,7 +561,10 @@ extension _TasksMyTab on _TasksViewMixin {
                         color: colors.accentRed.withValues(alpha: 0.5),
                       ),
                     ),
-                    icon: const Icon(TablerIcons.trash, size: LedgerIconSize.md),
+                    icon: const Icon(
+                      TablerIcons.trash,
+                      size: LedgerIconSize.md,
+                    ),
                     label: Text(language.translate('common_delete')),
                   ),
                 ),

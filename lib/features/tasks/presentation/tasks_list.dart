@@ -35,12 +35,7 @@ extension _TasksListBuilders on _TasksViewMixin {
       child: ListView(
         primary: false,
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(
-          16,
-          6,
-          16,
-          16 + kLiquidNavClearance,
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 16 + kLiquidNavClearance),
         children: [
           // 1. Status Filter Chips Row
           SingleChildScrollView(
@@ -308,12 +303,7 @@ extension _TasksListBuilders on _TasksViewMixin {
                   primary: false,
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
-                  padding: EdgeInsets.fromLTRB(
-                    16,
-                    12,
-                    16,
-                    bottomClearance,
-                  ),
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, bottomClearance),
                   itemCount: statuses.length,
                   separatorBuilder: (_, _) => const SizedBox(width: 10),
                   itemBuilder: (context, index) {

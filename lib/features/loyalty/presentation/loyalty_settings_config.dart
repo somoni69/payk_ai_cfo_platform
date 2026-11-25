@@ -270,7 +270,10 @@ class _LoyaltyConfigEditorSectionState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 6),
-          Text(title, style: text.captionSans.copyWith(color: colors.textSecondary)),
+          Text(
+            title,
+            style: text.captionSans.copyWith(color: colors.textSecondary),
+          ),
           Row(
             children: [
               for (var i = 0; i < ctrls.length; i++) ...[
@@ -420,7 +423,9 @@ class _LoyaltyConfigEditorSectionState
                   trailing: widget.canEdit && !v.current
                       ? TextButton(
                           onPressed: _busy ? null : () => _rollback(v),
-                          child: Text(language.translate('loyalty_cfg_rollback')),
+                          child: Text(
+                            language.translate('loyalty_cfg_rollback'),
+                          ),
                         )
                       : null,
                 ),
@@ -483,10 +488,15 @@ Future<bool> showEditLoyaltyTerminalDialog(
                 items: [
                   DropdownMenuItem(
                     value: 0,
-                    child: Text(language.translate('loyalty_terminal_pos_none')),
+                    child: Text(
+                      language.translate('loyalty_terminal_pos_none'),
+                    ),
                   ),
                   for (final r in posRegisters)
-                    DropdownMenuItem(value: r.id, child: Text('PAYK: ${r.name}')),
+                    DropdownMenuItem(
+                      value: r.id,
+                      child: Text('PAYK: ${r.name}'),
+                    ),
                 ],
                 onChanged: (v) {
                   if (v != null) setDialog(() => posRegId = v);

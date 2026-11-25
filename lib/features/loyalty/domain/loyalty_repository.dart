@@ -177,10 +177,7 @@ abstract class LoyaltyRepository {
 
   // ---------------------------------------------------------------- акции по размерам
 
-  Future<SizeOffersPage> sizeOffers({
-    required String status,
-    int? beforeId,
-  });
+  Future<SizeOffersPage> sizeOffers({required String status, int? beforeId});
 
   Future<SizeOfferDetail> sizeOffer(int id);
 

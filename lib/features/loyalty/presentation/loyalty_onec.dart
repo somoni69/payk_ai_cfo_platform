@@ -190,7 +190,10 @@ class _LoyaltyOnecConnectionsSectionState
                         IconButton(
                           tooltip: language.translate('loyalty_onec_check'),
                           onPressed: () => _check(fmt),
-                          icon: const Icon(TablerIcons.plug_connected, size: 18),
+                          icon: const Icon(
+                            TablerIcons.plug_connected,
+                            size: 18,
+                          ),
                         ),
                         IconButton(
                           tooltip: language.translate('loyalty_raffle_edit'),
@@ -596,7 +599,8 @@ class _LoyaltyOnecApiSectionState extends State<LoyaltyOnecApiSection> {
                               .bindOnecApiPoint(p.id, nextId);
                           if (mounted) setState(() => _state = updated);
                         } catch (error) {
-                          if (mounted) setState(() => _error = error.toString());
+                          if (mounted)
+                            setState(() => _error = error.toString());
                         }
                       },
                     )
@@ -613,7 +617,8 @@ class _LoyaltyOnecApiSectionState extends State<LoyaltyOnecApiSection> {
                               .deleteOnecApiPoint(p.id);
                           if (mounted) setState(() => _state = updated);
                         } catch (error) {
-                          if (mounted) setState(() => _error = error.toString());
+                          if (mounted)
+                            setState(() => _error = error.toString());
                         }
                       },
                       icon: const Icon(TablerIcons.trash, size: 18),

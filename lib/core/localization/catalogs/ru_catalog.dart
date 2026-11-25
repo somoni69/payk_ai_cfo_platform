@@ -2843,7 +2843,8 @@ const Map<String, String> kRussianCatalog = {
   'loyalty_size_claimed': 'Забрали',
   'loyalty_size_issued': 'Выдано',
   'loyalty_size_sold_out': 'Отметить проданным',
-  'loyalty_size_sold_out_confirm': 'Акция закроется, клиенты больше не смогут взять код.',
+  'loyalty_size_sold_out_confirm':
+      'Акция закроется, клиенты больше не смогут взять код.',
   'loyalty_size_sizes': 'Размеры',
   'loyalty_size_one': 'Размер',
   'loyalty_size_price_original': 'Обычная цена',
@@ -2896,7 +2897,8 @@ const Map<String, String> kRussianCatalog = {
   'loyalty_raffle_members_count': 'участников: {n}',
   'loyalty_raffle_codes_title': 'Промокоды',
   'loyalty_raffle_draw': 'Разыграть',
-  'loyalty_raffle_draw_confirm': 'Случайно выбрать победителей среди активных промокодов? Это действие необратимо.',
+  'loyalty_raffle_draw_confirm':
+      'Случайно выбрать победителей среди активных промокодов? Это действие необратимо.',
   'loyalty_raffle_delete_confirm': 'Удалить розыгрыш без выданных кодов?',
   'loyalty_raffle_state_upcoming': 'Скоро',
   'loyalty_raffle_state_active': 'Идёт',
@@ -3059,10 +3061,14 @@ const Map<String, String> kRussianCatalog = {
   'cash_return_coupon_restored': 'Купон ко дню рождения вернётся клиенту',
   'cash_return_coupon_expired': 'Купон ко дню рождения сгорел (окно прошло)',
   'cash_return_coupon_prorated': 'Доля купона сторнируется пропорционально',
-  'cash_loyalty_note_claimed': 'Чек ПАЙК уже был сторнирован по обращению — доля ПАЙК деньгами не выдаётся.',
-  'cash_loyalty_note_deleted': 'Клиент удалил аккаунт ПАЙК — операции по бонусам не проведены.',
-  'cash_loyalty_note_program_off': 'Программа ПАЙК выключена — кешбэк за обмен не начислен.',
-  'cash_loyalty_note_no_terminal': 'Касса не привязана к терминалу ПАЙК — кешбэк за обмен не начислен.',
+  'cash_loyalty_note_claimed':
+      'Чек ПАЙК уже был сторнирован по обращению — доля ПАЙК деньгами не выдаётся.',
+  'cash_loyalty_note_deleted':
+      'Клиент удалил аккаунт ПАЙК — операции по бонусам не проведены.',
+  'cash_loyalty_note_program_off':
+      'Программа ПАЙК выключена — кешбэк за обмен не начислен.',
+  'cash_loyalty_note_no_terminal':
+      'Касса не привязана к терминалу ПАЙК — кешбэк за обмен не начислен.',
   'cash_loyalty_note_no_bill': 'Связанный чек ПАЙК не найден.',
   'loyalty_crm_not_member': 'Клиент не зарегистрирован в программе ПАЙК',
   'loyalty_finance_title': 'Лояльность «ПАЙК»',

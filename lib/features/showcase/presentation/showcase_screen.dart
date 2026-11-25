@@ -125,94 +125,99 @@ class _ShowcaseScreenState extends State<ShowcaseScreen> {
       nested: true,
       fallback: inStore ? '/dashboard' : '/network',
       child: Scaffold(
-      backgroundColor: colors.background,
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _edit(),
-        icon: const Icon(TablerIcons.plus),
-        label: Text(language.translate('showcase_add')),
-      ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-          children: [
-            Text(
-              language.translate('showcase_description'),
-              style: textStyles.bodySans.copyWith(color: colors.textSecondary),
-            ),
-            if (list != null) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _Stat(
-                    label: language.translate('showcase_live'),
-                    value: '${list.totals.live}',
-                  ),
-                  _Stat(
-                    label: language.translate('showcase_viewers'),
-                    value: '${list.totals.viewers}',
-                  ),
-                  _Stat(
-                    label: language.translate('showcase_leads'),
-                    value: '${list.totals.leads}',
-                  ),
-                  _Stat(
-                    label: language.translate('showcase_leads_today'),
-                    value: '${list.totals.leadsToday}',
-                  ),
-                ],
+        backgroundColor: colors.background,
+        floatingActionButton: FloatingActionButton.extended(
+          onPressed: () => _edit(),
+          icon: const Icon(TablerIcons.plus),
+          label: Text(language.translate('showcase_add')),
+        ),
+        body: RefreshIndicator(
+          onRefresh: _load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+            children: [
+              Text(
+                language.translate('showcase_description'),
+                style: textStyles.bodySans.copyWith(
+                  color: colors.textSecondary,
+                ),
               ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  TextButton(
-                    onPressed: () =>
-                        _run(() => _repo.setAllActive(active: true)),
-                    child: Text(language.translate('showcase_all_on')),
+              if (list != null) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _Stat(
+                      label: language.translate('showcase_live'),
+                      value: '${list.totals.live}',
+                    ),
+                    _Stat(
+                      label: language.translate('showcase_viewers'),
+                      value: '${list.totals.viewers}',
+                    ),
+                    _Stat(
+                      label: language.translate('showcase_leads'),
+                      value: '${list.totals.leads}',
+                    ),
+                    _Stat(
+                      label: language.translate('showcase_leads_today'),
+                      value: '${list.totals.leadsToday}',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: () =>
+                          _run(() => _repo.setAllActive(active: true)),
+                      child: Text(language.translate('showcase_all_on')),
+                    ),
+                    TextButton(
+                      onPressed: () => _confirmAllOff(),
+                      child: Text(language.translate('showcase_all_off')),
+                    ),
+                  ],
+                ),
+              ],
+              if (_loading && list == null)
+                const Padding(
+                  padding: EdgeInsets.only(top: 48),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (_error != null && list == null)
+                _Error(
+                  message: language.resolveMessage(_error!),
+                  onRetry: _load,
+                )
+              else if (list == null || list.cards.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 48),
+                  child: Center(
+                    child: Text(language.translate('showcase_empty')),
                   ),
-                  TextButton(
-                    onPressed: () => _confirmAllOff(),
-                    child: Text(language.translate('showcase_all_off')),
+                )
+              else
+                for (var i = 0; i < list.cards.length; i++)
+                  _CardTile(
+                    card: list.cards[i],
+                    languageCode: language.state.languageCode,
+                    canUp: i > 0,
+                    canDown: i < list.cards.length - 1,
+                    onToggle: (active) => _run(
+                      () => _repo.setActive(list.cards[i].id, active: active),
+                    ),
+                    onEdit: () => _edit(list.cards[i]),
+                    onDelete: () => _delete(list.cards[i]),
+                    onUp: () => _move(i, -1),
+                    onDown: () => _move(i, 1),
                   ),
-                ],
-              ),
             ],
-            if (_loading && list == null)
-              const Padding(
-                padding: EdgeInsets.only(top: 48),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_error != null && list == null)
-              _Error(message: language.resolveMessage(_error!), onRetry: _load)
-            else if (list == null || list.cards.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 48),
-                child: Center(
-                  child: Text(language.translate('showcase_empty')),
-                ),
-              )
-            else
-              for (var i = 0; i < list.cards.length; i++)
-                _CardTile(
-                  card: list.cards[i],
-                  languageCode: language.state.languageCode,
-                  canUp: i > 0,
-                  canDown: i < list.cards.length - 1,
-                  onToggle: (active) => _run(
-                    () => _repo.setActive(list.cards[i].id, active: active),
-                  ),
-                  onEdit: () => _edit(list.cards[i]),
-                  onDelete: () => _delete(list.cards[i]),
-                  onUp: () => _move(i, -1),
-                  onDown: () => _move(i, 1),
-                ),
-          ],
+          ),
         ),
       ),
-    ),
     );
   }
 

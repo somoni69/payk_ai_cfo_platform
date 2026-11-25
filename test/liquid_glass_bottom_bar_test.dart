@@ -143,58 +143,57 @@ void main() {
     expect(pill.height, LiquidGlassMetrics.restPillHeight);
   });
 
-  testWidgets(
-    'external selectedIndex change mid-animation moves pill to new tab',
-    (tester) async {
-      var externalIndex = 0;
-      late StateSetter hostSetState;
+  testWidgets('external selectedIndex change mid-animation moves pill to new tab', (
+    tester,
+  ) async {
+    var externalIndex = 0;
+    late StateSetter hostSetState;
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: LedgerTheme.light,
-          home: StatefulBuilder(
-            builder: (context, setState) {
-              hostSetState = setState;
-              return Scaffold(
-                body: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: LiquidGlassSplitBottomBar(
-                      items: _items,
-                      selectedIndex: externalIndex,
-                      onSelected: (i) => setState(() => externalIndex = i),
-                    ),
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LedgerTheme.light,
+        home: StatefulBuilder(
+          builder: (context, setState) {
+            hostSetState = setState;
+            return Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: LiquidGlassSplitBottomBar(
+                    items: _items,
+                    selectedIndex: externalIndex,
+                    onSelected: (i) => setState(() => externalIndex = i),
                   ),
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
-      );
+      ),
+    );
 
-      final bar = tester.getRect(find.byType(LiquidGlassSplitBottomBar));
-      // Tap tab 3 («Склад»), then after only 80ms (while spring is STILL running!)
-      // externally switch selectedIndex back to 0 («Панель»), mimicking swipe-back.
-      await tester.tapAt(Offset(_tabX(bar, 3), bar.center.dy));
-      await tester.pump(const Duration(milliseconds: 80));
-      expect(externalIndex, 3);
+    final bar = tester.getRect(find.byType(LiquidGlassSplitBottomBar));
+    // Tap tab 3 («Склад»), then after only 80ms (while spring is STILL running!)
+    // externally switch selectedIndex back to 0 («Панель»), mimicking swipe-back.
+    await tester.tapAt(Offset(_tabX(bar, 3), bar.center.dy));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(externalIndex, 3);
 
-      hostSetState(() => externalIndex = 0);
-      await tester.pumpAndSettle();
+    hostSetState(() => externalIndex = 0);
+    await tester.pumpAndSettle();
 
-      // Verify the painted lens pill returned to tab 0, NOT stuck on tab 3!
-      final clipRRect = tester
-          .widgetList<ClipRRect>(
-            find.descendant(
-              of: find.byType(LiquidGlassSplitBottomBar),
-              matching: find.byType(ClipRRect),
-            ),
-          )
-          .firstWhere((w) => w.clipper != null);
-      final lensShape = clipRRect.clipper!.getClip(bar.size);
-      final expectedTab0CenterX = _tabX(bar, 0) - bar.left;
-      expect(lensShape.center.dx, closeTo(expectedTab0CenterX, 2.0));
-    },
-  );
+    // Verify the painted lens pill returned to tab 0, NOT stuck on tab 3!
+    final clipRRect = tester
+        .widgetList<ClipRRect>(
+          find.descendant(
+            of: find.byType(LiquidGlassSplitBottomBar),
+            matching: find.byType(ClipRRect),
+          ),
+        )
+        .firstWhere((w) => w.clipper != null);
+    final lensShape = clipRRect.clipper!.getClip(bar.size);
+    final expectedTab0CenterX = _tabX(bar, 0) - bar.left;
+    expect(lensShape.center.dx, closeTo(expectedTab0CenterX, 2.0));
+  });
 }

@@ -34,10 +34,7 @@ class LedgerTheme {
         foregroundColor: colors.textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
-        iconTheme: IconThemeData(
-          color: colors.brand,
-          size: LedgerIconSize.lg,
-        ),
+        iconTheme: IconThemeData(color: colors.brand, size: LedgerIconSize.lg),
         actionsIconTheme: IconThemeData(
           color: colors.brand,
           size: LedgerIconSize.lg,

@@ -221,7 +221,9 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                     const SizedBox(height: 6),
                     Text(
                       language.translate('loyalty_pos_coupon'),
-                      style: text.bodySans.copyWith(fontWeight: FontWeight.w600),
+                      style: text.bodySans.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                     for (final c in card.coupons.take(4))
                       Text(
@@ -246,7 +248,9 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                       if (widget.canEdit)
                         OutlinedButton(
                           onPressed: () => _editMember(member),
-                          child: Text(language.translate('loyalty_member_edit')),
+                          child: Text(
+                            language.translate('loyalty_member_edit'),
+                          ),
                         ),
                       if (widget.canManage)
                         OutlinedButton(
@@ -386,7 +390,10 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                       for (final w in const [30, 90, 365])
                         ChoiceChip(
                           label: Text(
-                            language.translate('loyalty_days', params: {'n': w}),
+                            language.translate(
+                              'loyalty_days',
+                              params: {'n': w},
+                            ),
                           ),
                           selected: _abcWindow == w,
                           onSelected: (_) {
@@ -472,7 +479,8 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
               TextField(
                 controller: birth,
                 decoration: InputDecoration(
-                  labelText: '${language.translate('loyalty_birthday')} (YYYY-MM-DD)',
+                  labelText:
+                      '${language.translate('loyalty_birthday')} (YYYY-MM-DD)',
                 ),
               ),
               TextField(
@@ -516,7 +524,8 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
     country.dispose();
     if (ok != true || !mounted) return;
     try {
-      final birthChanged = bText.isNotEmpty && bText != (member.birthDate ?? '');
+      final birthChanged =
+          bText.isNotEmpty && bText != (member.birthDate ?? '');
       await context.read<LoyaltyRepository>().updateMember(
         widget.id,
         birthDate: birthChanged ? bText : null,

@@ -230,8 +230,7 @@ class _LoyaltyFinanceCardState extends State<LoyaltyFinanceCard> {
 
     String money(double v) =>
         '${formatLocalizedNumber(context, v, minimumFractionDigits: 2, maximumFractionDigits: 2)} TJS';
-    final over =
-        s.pct != null && s.threshold > 0 && s.pct! > s.threshold;
+    final over = s.pct != null && s.threshold > 0 && s.pct! > s.threshold;
 
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -263,7 +262,11 @@ class _LoyaltyFinanceCardState extends State<LoyaltyFinanceCard> {
               ],
             ),
             const SizedBox(height: 8),
-            _line(context, language.translate('loyalty_rep_cost'), money(s.cost)),
+            _line(
+              context,
+              language.translate('loyalty_rep_cost'),
+              money(s.cost),
+            ),
             _line(
               context,
               language.translate('loyalty_reports_burned'),

@@ -190,7 +190,9 @@ extension _TasksCalendarBuilders on _TasksViewMixin {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              language.translate('tasks_calendar_workload_hint'),
+                              language.translate(
+                                'tasks_calendar_workload_hint',
+                              ),
                               style: textStyles.captionSans.copyWith(
                                 color: colors.textSecondary,
                               ),
