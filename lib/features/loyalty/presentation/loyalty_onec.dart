@@ -599,8 +599,9 @@ class _LoyaltyOnecApiSectionState extends State<LoyaltyOnecApiSection> {
                               .bindOnecApiPoint(p.id, nextId);
                           if (mounted) setState(() => _state = updated);
                         } catch (error) {
-                          if (mounted)
+                          if (mounted) {
                             setState(() => _error = error.toString());
+                          }
                         }
                       },
                     )
@@ -617,8 +618,9 @@ class _LoyaltyOnecApiSectionState extends State<LoyaltyOnecApiSection> {
                               .deleteOnecApiPoint(p.id);
                           if (mounted) setState(() => _state = updated);
                         } catch (error) {
-                          if (mounted)
+                          if (mounted) {
                             setState(() => _error = error.toString());
+                          }
                         }
                       },
                       icon: const Icon(TablerIcons.trash, size: 18),
