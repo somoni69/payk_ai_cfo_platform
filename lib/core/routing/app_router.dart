@@ -35,7 +35,7 @@ import '../../features/system/presentation/backups_screen.dart';
 import '../../features/tasks/presentation/tasks_screen.dart';
 import '../../features/users/presentation/users_screen.dart';
 import '../../features/warehouse/presentation/warehouse_screen.dart';
-import '../../presentation/widgets/payk_logo.dart';
+import '../../presentation/widgets/payk_launch_splash.dart';
 
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>(
   debugLabel: 'root',
@@ -128,7 +128,7 @@ GoRouter createRouter(
     routes: [
       GoRoute(
         path: '/splash',
-        builder: (context, state) => const _BootstrapScreen(),
+        builder: (context, state) => const PaykBootstrapView(),
       ),
 
       // Вход в систему (MOB-05)
@@ -379,37 +379,4 @@ GoRouter createRouter(
       ),
     ],
   );
-}
-
-class _BootstrapScreen extends StatelessWidget {
-  const _BootstrapScreen();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 40),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: PaykLogo(
-                  height: 58,
-                  lightAssetPath: 'assets/images/payk_logo_transparent.png',
-                  darkAssetPath: 'assets/images/payk_logo_transparent.png',
-                ),
-              ),
-              SizedBox(height: 24),
-              SizedBox.square(
-                dimension: 24,
-                child: CircularProgressIndicator(strokeWidth: 2.5),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
 }

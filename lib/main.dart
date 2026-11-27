@@ -33,6 +33,7 @@ import 'package:payk_ai_cfo_platform/core/network/api_client.dart';
 import 'package:payk_ai_cfo_platform/features/permissions/cubit/permissions_cubit.dart';
 import 'package:payk_ai_cfo_platform/features/permissions/data/api_permissions_repository.dart';
 import 'package:payk_ai_cfo_platform/firebase_options.dart';
+import 'package:payk_ai_cfo_platform/presentation/widgets/payk_launch_splash.dart';
 import 'package:payk_ai_cfo_platform/presentation/widgets/payk_logo.dart';
 
 void main() {
@@ -92,9 +93,10 @@ void main() {
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key, this.pushService});
+  const MyApp({super.key, this.pushService, this.enableLaunchSplash = true});
 
   final PushNotificationService? pushService;
+  final bool enableLaunchSplash;
 
   @override
   State<MyApp> createState() => _MyAppState();
@@ -136,6 +138,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   late final PushTokenSync _pushTokenSync;
   StreamSubscription<AuthState>? _authSub;
   var _privacyShield = false;
+  late var _showLaunchSplash = widget.enableLaunchSplash;
+  var _authBootResolved = false;
   String? _pendingNotificationRoute;
   var _flushNotificationScheduled = false;
 
@@ -189,6 +193,15 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       _authBloc.add(LogoutRequested());
     };
     _authSub = _authBloc.stream.listen((state) {
+      if (!_authBootResolved &&
+          state is! AuthInitial &&
+          state is! AuthLoading) {
+        if (mounted) {
+          setState(() => _authBootResolved = true);
+        } else {
+          _authBootResolved = true;
+        }
+      }
       final storeId = state is AuthAuthenticated ? state.storeId : null;
       if (storeId != null) {
         _chatLive.activate(storeId);
@@ -340,6 +353,14 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
                   fit: StackFit.expand,
                   children: [
                     child ?? const SizedBox.shrink(),
+                    if (_showLaunchSplash)
+                      PaykLaunchSplashOverlay(
+                        isReady: _authBootResolved,
+                        onCompleted: () {
+                          if (!mounted || !_showLaunchSplash) return;
+                          setState(() => _showLaunchSplash = false);
+                        },
+                      ),
                     if (_privacyShield) const _PrivacyShield(),
                   ],
                 );
