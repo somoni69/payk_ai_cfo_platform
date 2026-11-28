@@ -5,12 +5,16 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import '../../../core/localization/locale_date_time_format.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/theme/theme_extensions.dart';
+import '../../auth/bloc/auth_bloc.dart';
+import '../../auth/bloc/auth_state.dart';
 import '../../../features/integrations/bloc/integrations_bloc.dart';
 import '../../../features/integrations/bloc/integrations_event.dart';
 import '../../../features/integrations/bloc/integrations_state.dart';
+import '../../../features/integrations/domain/integrations_models.dart';
 import '../../../features/integrations/domain/integrations_repository.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
 import '../../../presentation/widgets/ledger_shimmer.dart';
+import 'sms_log_section.dart';
 
 class IntegrationsScreen extends StatelessWidget {
   const IntegrationsScreen({super.key});
@@ -39,6 +43,32 @@ class _IntegrationsViewState extends State<IntegrationsView> {
 
   final ScrollController _scrollController = ScrollController();
   int _visibleLogs = _logPageSize;
+  int _smsLogRefreshToken = 0;
+
+  bool _isSmsLogAdmin(BuildContext context) {
+    try {
+      final authState = BlocProvider.of<AuthBloc>(context, listen: true).state;
+      return authState is AuthAuthenticated &&
+          (authState.role == UserRole.owner ||
+              authState.role == UserRole.director);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String _formatSmsTestResult(LanguageCubit locale, SmsTestResult result) {
+    if (result.ok) {
+      return locale.translate('integrations_sms_test_sent');
+    }
+    if (result.reason == 'not_configured') {
+      return locale.translate('integrations_sms_not_configured');
+    }
+    final extra = (result.detail != null && result.detail!.trim().isNotEmpty)
+        ? result.detail!.trim()
+        : (result.reason ?? '').trim();
+    final base = locale.translate('integrations_sms_test_rejected');
+    return extra.isEmpty ? base : '$base: $extra';
+  }
 
   @override
   void initState() {
@@ -70,6 +100,7 @@ class _IntegrationsViewState extends State<IntegrationsView> {
     final colors = context.colors;
     final textStyles = context.textStyles;
     final localeCubit = context.watch<LanguageCubit>();
+    final isAdmin = _isSmsLogAdmin(context);
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -90,27 +121,43 @@ class _IntegrationsViewState extends State<IntegrationsView> {
           child: Container(height: 1, color: colors.border),
         ),
       ),
-      body: BlocListener<IntegrationsBloc, IntegrationsState>(
-        listener: (context, state) {
-          if (state.errorMessage != null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  localeCubit.translateMessage(state.errorMessage!),
-                ),
-                backgroundColor: colors.accentRed,
-              ),
-            );
-          }
-          if (state.syncMessage != null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(localeCubit.translateMessage(state.syncMessage!)),
-                backgroundColor: colors.accentGreen,
-              ),
-            );
-          }
-        },
+      body: MultiBlocListener(
+        listeners: [
+          BlocListener<IntegrationsBloc, IntegrationsState>(
+            listener: (context, state) {
+              if (state.errorMessage != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      localeCubit.translateMessage(state.errorMessage!),
+                    ),
+                    backgroundColor: colors.accentRed,
+                  ),
+                );
+              }
+              if (state.syncMessage != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      localeCubit.translateMessage(state.syncMessage!),
+                    ),
+                    backgroundColor: colors.accentGreen,
+                  ),
+                );
+              }
+            },
+          ),
+          BlocListener<IntegrationsBloc, IntegrationsState>(
+            listenWhen: (previous, current) =>
+                previous.smsResult != current.smsResult &&
+                current.smsResult != null,
+            listener: (context, state) {
+              if (mounted) {
+                setState(() => _smsLogRefreshToken++);
+              }
+            },
+          ),
+        ],
         child: BlocBuilder<IntegrationsBloc, IntegrationsState>(
           buildWhen: (previous, current) =>
               previous.integrations != current.integrations ||
@@ -127,16 +174,23 @@ class _IntegrationsViewState extends State<IntegrationsView> {
             final visibleLogCount = _visibleLogs < state.logs.length
                 ? _visibleLogs
                 : state.logs.length;
-            final logsHeaderIndex = state.integrations.length + 2;
+            final toolsIndex = state.integrations.length + 1;
+            final smsLogIndex = isAdmin ? toolsIndex + 1 : -1;
+            final logsHeaderIndex = toolsIndex + (isAdmin ? 2 : 1);
             final logItemCount = state.logs.isEmpty ? 1 : visibleLogCount;
 
             return RefreshIndicator(
-              onRefresh: context.read<IntegrationsBloc>().reload,
+              onRefresh: () async {
+                if (isAdmin && mounted) {
+                  setState(() => _smsLogRefreshToken++);
+                }
+                await context.read<IntegrationsBloc>().reload();
+              },
               child: ListView.builder(
                 controller: _scrollController,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.all(16),
-                itemCount: state.integrations.length + logItemCount + 3,
+                itemCount: logsHeaderIndex + 1 + logItemCount,
                 itemBuilder: (context, index) {
                   if (index == 0) {
                     return Padding(
@@ -228,7 +282,6 @@ class _IntegrationsViewState extends State<IntegrationsView> {
                   }
 
                   // Раздел "Диагностика и инструменты"
-                  final toolsIndex = state.integrations.length + 1;
                   if (index == toolsIndex) {
                     return Padding(
                       padding: const EdgeInsets.only(top: 8, bottom: 12),
@@ -280,6 +333,13 @@ class _IntegrationsViewState extends State<IntegrationsView> {
                           ),
                         ],
                       ),
+                    );
+                  }
+
+                  if (isAdmin && index == smsLogIndex) {
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 8, bottom: 16),
+                      child: SmsLogSection(refreshToken: _smsLogRefreshToken),
                     );
                   }
 
@@ -459,6 +519,14 @@ class _IntegrationsViewState extends State<IntegrationsView> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  Text(
+                    locale.translate('integrations_sms_test_hint'),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 11.5,
+                    ),
+                  ),
                   const SizedBox(height: 14),
                   if (state.smsResult != null) ...[
                     Container(
@@ -488,9 +556,7 @@ class _IntegrationsViewState extends State<IntegrationsView> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
-                              state.smsResult!.ok
-                                  ? locale.translate('integrations_sms_success')
-                                  : '${locale.translate('integrations_sms_failed')}: ${state.smsResult!.reason ?? ""}',
+                              _formatSmsTestResult(locale, state.smsResult!),
                               style: textStyles.captionSans.copyWith(
                                 fontWeight: FontWeight.w600,
                                 color: state.smsResult!.ok
@@ -510,10 +576,11 @@ class _IntegrationsViewState extends State<IntegrationsView> {
                       onPressed: state.isTestingSms
                           ? null
                           : () {
-                              final phone = phoneController.text.trim();
-                              if (phone.isNotEmpty) {
-                                bloc.add(TestSmsRequested(phone));
-                              }
+                              final raw = phoneController.text.trim();
+                              if (raw.isEmpty) return;
+                              final normalized =
+                                  normalizeSmsTestPhone(raw) ?? raw;
+                              bloc.add(TestSmsRequested(normalized));
                             },
                       icon: state.isTestingSms
                           ? SizedBox(

@@ -3,6 +3,17 @@ import 'loyalty_sizes.dart';
 
 export 'loyalty_extra_models.dart';
 
+/// Форматы касс программы: SM — супермаркет, CL — «Либос», RS — ресторан.
+const kLoyaltyFormats = <String>['SM', 'CL', 'RS'];
+
+/// Где пробивают чек кассы программы (0080): 1С, iiko или другая касса.
+const kLoyaltyPosSystems = <String>['1c', 'iiko', 'other'];
+
+String normalizePosSystem(dynamic value) {
+  final s = '${value ?? ''}'.trim();
+  return kLoyaltyPosSystems.contains(s) ? s : '1c';
+}
+
 int _level(dynamic value) {
   final level = jsonInt(value);
   if (level < 1) return 1;
@@ -66,6 +77,7 @@ class LoyaltyTerminal {
     required this.coinEnabled,
     this.onecRegister,
     this.posRegisterId,
+    this.posSystem = '1c',
   });
 
   final int id;
@@ -75,6 +87,7 @@ class LoyaltyTerminal {
   final bool coinEnabled;
   final String? onecRegister;
   final int? posRegisterId;
+  final String posSystem;
 
   factory LoyaltyTerminal.fromJson(Map<String, dynamic> json) {
     return LoyaltyTerminal(
@@ -87,6 +100,7 @@ class LoyaltyTerminal {
       posRegisterId: json['pos_register_id'] == null
           ? null
           : jsonInt(json['pos_register_id']),
+      posSystem: normalizePosSystem(json['pos_system']),
     );
   }
 }
@@ -176,6 +190,7 @@ class LoyaltyMember {
     this.clientId,
     this.spendSm = 0,
     this.spendCl = 0,
+    this.spendRs = 0,
     this.birthDate,
     this.country,
     this.shoeSize,
@@ -195,6 +210,7 @@ class LoyaltyMember {
   final double spendMonth;
   final double spendSm;
   final double spendCl;
+  final double spendRs;
   final bool isStaff;
   final String? segment;
   final bool isRegular;
@@ -227,6 +243,7 @@ class LoyaltyMember {
       spendMonth: spendMonth,
       spendSm: spendSm,
       spendCl: spendCl,
+      spendRs: spendRs,
       isStaff: isStaff,
       segment: segment,
       isRegular: isRegular,
@@ -254,6 +271,7 @@ class LoyaltyMember {
       spendMonth: jsonNum(json['spend_month']),
       spendSm: jsonNum(json['spend_sm']),
       spendCl: jsonNum(json['spend_cl']),
+      spendRs: jsonNum(json['spend_rs']),
       isStaff: json['is_staff'] == true,
       segment: json['segment']?.toString(),
       isRegular: json['is_regular'] == true,
@@ -351,6 +369,8 @@ class LoyaltyMemberCard {
     required this.member,
     required this.bills,
     this.email,
+    this.google = false,
+    this.googleEmail,
     this.birthYear,
     this.dobBonusAt,
     this.welcome,
@@ -358,6 +378,8 @@ class LoyaltyMemberCard {
     this.referralCode = '',
     this.telegram = false,
     this.onHold = 0,
+    this.rates = const {},
+    this.months = const [],
     this.referrer,
     this.invitees = const [],
     this.referralTotal = 0,
@@ -368,6 +390,8 @@ class LoyaltyMemberCard {
   final LoyaltyMember member;
   final List<LoyaltyBillBrief> bills;
   final String? email;
+  final bool google;
+  final String? googleEmail;
   final int? birthYear;
   final String? dobBonusAt;
   final LoyaltyWelcomeGift? welcome;
@@ -375,6 +399,8 @@ class LoyaltyMemberCard {
   final String referralCode;
   final bool telegram;
   final double onHold;
+  final Map<String, ({double earn, double burnCap})> rates;
+  final List<LoyaltyMemberMonth> months;
   final LoyaltyReferrer? referrer;
   final List<LoyaltyInvitee> invitees;
   final double referralTotal;
@@ -387,10 +413,27 @@ class LoyaltyMemberCard {
     final rawInvitees = json['invitees'];
     final rawLedger = json['ledger'];
     final rawMsg = json['message_log'];
+    final rawMonths = json['months'];
     final card = jsonMap(json['card']);
+    final rawRates = jsonMap(card['rates']);
+    final rates = <String, ({double earn, double burnCap})>{};
+    for (final entry in rawRates.entries) {
+      if (entry.value is Map) {
+        final m = Map<String, dynamic>.from(entry.value as Map);
+        rates[entry.key] = (
+          earn: jsonNum(m['earn']),
+          burnCap: jsonNum(m['burn_cap']),
+        );
+      }
+    }
+    final rawGoogleEmail = json['google_email']?.toString().trim();
     return LoyaltyMemberCard(
       member: LoyaltyMember.fromJson(json),
       email: json['email']?.toString(),
+      google: json['google'] == true,
+      googleEmail: (rawGoogleEmail == null || rawGoogleEmail.isEmpty)
+          ? null
+          : rawGoogleEmail,
       birthYear: json['birth_year'] == null
           ? null
           : jsonInt(json['birth_year']),
@@ -408,6 +451,14 @@ class LoyaltyMemberCard {
       referralCode: '${json['referral_code'] ?? ''}',
       telegram: json['telegram'] == true,
       onHold: jsonNum(card['on_hold']),
+      rates: rates,
+      months: rawMonths is List
+          ? [
+              for (final item in rawMonths)
+                if (item is Map)
+                  LoyaltyMemberMonth.fromJson(Map<String, dynamic>.from(item)),
+            ]
+          : const [],
       referrer: json['referrer'] is Map
           ? LoyaltyReferrer.fromJson(jsonMap(json['referrer']))
           : null,

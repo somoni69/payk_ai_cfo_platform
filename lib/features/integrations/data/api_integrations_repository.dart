@@ -106,6 +106,35 @@ class ApiIntegrationsRepository implements IntegrationsRepository {
   }
 
   @override
+  Future<SmsLogPage> getSmsLog({
+    String? q,
+    bool failedOnly = false,
+    int? beforeId,
+    int limit = 50,
+  }) async {
+    try {
+      final digits = (q ?? '').replaceAll(RegExp(r'\D'), '');
+      final response = await _apiClient.dio.get<dynamic>(
+        '/integrations/sms/log',
+        queryParameters: <String, dynamic>{
+          'limit': limit,
+          if (digits.isNotEmpty) 'q': digits,
+          if (failedOnly) 'failed': true,
+          'before_id': ?beforeId,
+        },
+      );
+      final data = response.data;
+      return SmsLogPage.fromJson(
+        data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{},
+      );
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
+  }
+
+  @override
   Future<AiProbeResult> testAi() async {
     try {
       final response = await _apiClient.dio.post('/integrations/ai/test');

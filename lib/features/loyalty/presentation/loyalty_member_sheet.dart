@@ -37,6 +37,7 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
   MemberPurchasesPage? _purchases;
   MemberAbc? _abc;
   var _tab = 'profile';
+  String? _purchasesFmt;
   var _abcWindow = 90;
   var _abcBy = 'product';
   final _abcMetric = 'amount';
@@ -82,6 +83,7 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
     try {
       final page = await context.read<LoyaltyRepository>().memberPurchases(
         widget.id,
+        fmt: _purchasesFmt,
         beforeId: more ? _purchases?.nextBeforeId : null,
       );
       if (!mounted) return;
@@ -195,7 +197,25 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                       style: TextStyle(color: colors.accentRed),
                     ),
                   Text(
-                    '${language.translate('loyalty_spend_month')}: ${money(member.spendMonth)} (SM ${money(member.spendSm)} · CL ${money(member.spendCl)})',
+                    '${language.translate('loyalty_spend_month')}: ${money(member.spendMonth)} '
+                    '(${loyaltyFormatLabel(language, 'SM')} ${money(member.spendSm)} · '
+                    '${loyaltyFormatLabel(language, 'CL')} ${money(member.spendCl)} · '
+                    '${loyaltyFormatLabel(language, 'RS')} ${money(member.spendRs)})',
+                  ),
+                  if (card.rates.isNotEmpty)
+                    for (final fmt in kLoyaltyFormats)
+                      if (card.rates.containsKey(fmt))
+                        Text(
+                          '${loyaltyFormatLabel(language, fmt)}: '
+                          '${language.translate('loyalty_pos_earn')} ${(card.rates[fmt]!.earn * 100).toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')}% · '
+                          '${language.translate('loyalty_pos_burn')} ${(card.rates[fmt]!.burnCap * 100).toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')}%',
+                          style: text.captionSans.copyWith(
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                  Text(
+                    '${language.translate('loyalty_member_google')}: '
+                    '${card.google ? (card.googleEmail ?? language.translate('loyalty_member_google_on')) : language.translate('loyalty_member_google_off')}',
                   ),
                   if (member.birthDate != null)
                     Text(
@@ -342,6 +362,29 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                       ),
                   ],
                 ] else if (_tab == 'purchases') ...[
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final fmt in <String?>[null, ...kLoyaltyFormats])
+                        ChoiceChip(
+                          label: Text(
+                            fmt == null
+                                ? language.translate('cash_receipt_all')
+                                : loyaltyFormatLabel(language, fmt),
+                          ),
+                          selected: _purchasesFmt == fmt,
+                          onSelected: (_) {
+                            if (_purchasesFmt == fmt) return;
+                            setState(() {
+                              _purchasesFmt = fmt;
+                              _purchases = null;
+                            });
+                            _loadPurchases();
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
                   if (_purchases == null)
                     const Center(child: CircularProgressIndicator())
                   else if (_purchases!.items.isEmpty)
@@ -352,7 +395,7 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                         tilePadding: EdgeInsets.zero,
                         title: Text('№${p.number} · ${money(p.amount)}'),
                         subtitle: Text(
-                          '${p.ts} · ${loyaltyModeLabel(language, p.mode)} · +${money(p.earn)}${p.burn > 0 ? ' −${money(p.burn)}' : ''}',
+                          '${p.ts}${p.format.isNotEmpty ? ' · ${loyaltyFormatLabel(language, p.format)}' : ''} · ${loyaltyModeLabel(language, p.mode)} · +${money(p.earn)}${p.burn > 0 ? ' −${money(p.burn)}' : ''}',
                         ),
                         children: [
                           for (final line in p.lines)

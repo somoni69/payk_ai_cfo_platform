@@ -48,8 +48,12 @@ class _LoyaltyConfigEditorSectionState
   late List<TextEditingController> _thresholds;
   late List<TextEditingController> _earnSm;
   late List<TextEditingController> _earnCl;
+  late List<TextEditingController> _earnRs;
   late List<TextEditingController> _burnCapSm;
   late List<TextEditingController> _burnCapCl;
+  late List<TextEditingController> _burnCapRs;
+  late Map<String, TextEditingController> _margin;
+  late Map<String, TextEditingController> _birthdayMin;
 
   var _keepCashback = true;
   var _coinEnabled = true;
@@ -57,14 +61,25 @@ class _LoyaltyConfigEditorSectionState
   var _busy = false;
   String? _error;
 
+  static const _defaultEarnRs = ['0.07', '0.10', '0.15', '0.20', '0.25'];
+  static const _defaultBurnCapRs = ['0.10', '0.15', '0.20', '0.25', '0.30'];
+  static const _defaultMargin = {'SM': '0.17', 'CL': '0.37', 'RS': '0.60'};
+  static const _defaultBirthdayMin = {'SM': '10', 'CL': '5', 'RS': '5'};
+
   @override
   void initState() {
     super.initState();
     _thresholds = List.generate(4, (_) => TextEditingController());
     _earnSm = List.generate(5, (_) => TextEditingController());
     _earnCl = List.generate(5, (_) => TextEditingController());
+    _earnRs = List.generate(5, (_) => TextEditingController());
     _burnCapSm = List.generate(5, (_) => TextEditingController());
     _burnCapCl = List.generate(5, (_) => TextEditingController());
+    _burnCapRs = List.generate(5, (_) => TextEditingController());
+    _margin = {for (final f in kLoyaltyFormats) f: TextEditingController()};
+    _birthdayMin = {
+      for (final f in kLoyaltyFormats) f: TextEditingController(),
+    };
     _syncFromConfig(widget.state.config);
   }
 
@@ -81,6 +96,8 @@ class _LoyaltyConfigEditorSectionState
     final ref = jsonMap(cfg['referral']);
     final coin = jsonMap(cfg['coin_rounding']);
     final bd = jsonMap(cfg['birthday']);
+    final bdMin = jsonMap(bd['min_bill_x']);
+    final margin = jsonMap(cfg['margin']);
     final rates = jsonMap(cfg['rates']);
     final earn = jsonMap(rates['earn']);
     final burnCap = jsonMap(rates['burn_cap']);
@@ -104,8 +121,12 @@ class _LoyaltyConfigEditorSectionState
     _birthdayEnabled = bd['enabled'] != false;
     _dobBonus.text = '${bd['dob_bonus'] ?? '0'}';
 
-    void fill(List<TextEditingController> ctrls, dynamic raw) {
-      final list = raw is List ? raw : const [];
+    void fill(
+      List<TextEditingController> ctrls,
+      dynamic raw, {
+      List<String> fallback = const [],
+    }) {
+      final list = raw is List && raw.isNotEmpty ? raw : fallback;
       for (var i = 0; i < ctrls.length; i++) {
         ctrls[i].text = i < list.length ? '${list[i]}' : '0';
       }
@@ -114,8 +135,14 @@ class _LoyaltyConfigEditorSectionState
     fill(_thresholds, cfg['thresholds']);
     fill(_earnSm, earn['SM']);
     fill(_earnCl, earn['CL']);
+    fill(_earnRs, earn['RS'], fallback: _defaultEarnRs);
     fill(_burnCapSm, burnCap['SM']);
     fill(_burnCapCl, burnCap['CL']);
+    fill(_burnCapRs, burnCap['RS'], fallback: _defaultBurnCapRs);
+    for (final f in kLoyaltyFormats) {
+      _margin[f]!.text = '${margin[f] ?? _defaultMargin[f] ?? '0'}';
+      _birthdayMin[f]!.text = '${bdMin[f] ?? _defaultBirthdayMin[f] ?? '5'}';
+    }
   }
 
   @override
@@ -140,8 +167,12 @@ class _LoyaltyConfigEditorSectionState
       ..._thresholds,
       ..._earnSm,
       ..._earnCl,
+      ..._earnRs,
       ..._burnCapSm,
       ..._burnCapCl,
+      ..._burnCapRs,
+      ..._margin.values,
+      ..._birthdayMin.values,
     ]) {
       c.dispose();
     }
@@ -190,11 +221,21 @@ class _LoyaltyConfigEditorSectionState
       base['wholesale_threshold'] = _cleanNum(_wholesaleThreshold, '0');
       base['late_accrual_days'] = int.tryParse(_lateDays.text.trim()) ?? 3;
       base['cost_guard_pct'] = _cleanNum(_costGuardPct, '0.08');
+      base['margin'] = {
+        ...jsonMap(base['margin']),
+        for (final f in kLoyaltyFormats)
+          f: _cleanNum(_margin[f]!, _defaultMargin[f] ?? '0'),
+      };
       base['coin_rounding'] = {...coin, 'enabled': _coinEnabled};
       base['birthday'] = {
         ...bd,
         'enabled': _birthdayEnabled,
         'dob_bonus': _cleanNum(_dobBonus, '0'),
+        'min_bill_x': {
+          ...jsonMap(bd['min_bill_x']),
+          for (final f in kLoyaltyFormats)
+            f: _cleanNum(_birthdayMin[f]!, _defaultBirthdayMin[f] ?? '5'),
+        },
       };
       base['thresholds'] = [for (final c in _thresholds) _cleanNum(c, '0')];
       base['rates'] = {
@@ -203,11 +244,13 @@ class _LoyaltyConfigEditorSectionState
           ...earn,
           'SM': [for (final c in _earnSm) _cleanNum(c, '0')],
           'CL': [for (final c in _earnCl) _cleanNum(c, '0')],
+          'RS': [for (final c in _earnRs) _cleanNum(c, '0')],
         },
         'burn_cap': {
           ...burnCap,
           'SM': [for (final c in _burnCapSm) _cleanNum(c, '0')],
           'CL': [for (final c in _burnCapCl) _cleanNum(c, '0')],
+          'RS': [for (final c in _burnCapRs) _cleanNum(c, '0')],
         },
       };
 
@@ -327,6 +370,13 @@ class _LoyaltyConfigEditorSectionState
                   : null,
             ),
             numField(_roundStep, 'loyalty_cfg_round_step'),
+            Padding(
+              padding: const EdgeInsets.only(top: 2, bottom: 4),
+              child: Text(
+                language.translate('loyalty_cfg_round_step_hint'),
+                style: text.captionSans.copyWith(color: colors.textSecondary),
+              ),
+            ),
             numField(_burnMin, 'loyalty_cfg_burn_min'),
             numField(_refFirstBonus, 'loyalty_cfg_ref_first_bonus'),
             numField(_refFirstMin, 'loyalty_cfg_ref_first_min'),
@@ -339,6 +389,20 @@ class _LoyaltyConfigEditorSectionState
             numField(_wholesaleThreshold, 'loyalty_cfg_wholesale'),
             numField(_lateDays, 'loyalty_cfg_late_days'),
             numField(_costGuardPct, 'loyalty_cfg_cost_guard'),
+            for (final f in kLoyaltyFormats)
+              TextField(
+                controller: _margin[f],
+                enabled: widget.canEdit,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: language.translate(
+                    'loyalty_cfg_margin_fmt',
+                    params: {'format': loyaltyFormatLabel(language, f)},
+                  ),
+                ),
+              ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(language.translate('loyalty_cfg_coin_enabled')),
@@ -358,6 +422,20 @@ class _LoyaltyConfigEditorSectionState
                   : null,
             ),
             numField(_dobBonus, 'loyalty_reports_dob'),
+            for (final f in kLoyaltyFormats)
+              TextField(
+                controller: _birthdayMin[f],
+                enabled: widget.canEdit,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: language.translate(
+                    'loyalty_cfg_bd_min_fmt',
+                    params: {'format': loyaltyFormatLabel(language, f)},
+                  ),
+                ),
+              ),
             rateRow(language.translate('loyalty_cfg_thresholds'), _thresholds),
             rateRow(
               '${language.translate('loyalty_cfg_earn')} · ${loyaltyFormatLabel(language, 'SM')}',
@@ -368,12 +446,20 @@ class _LoyaltyConfigEditorSectionState
               _earnCl,
             ),
             rateRow(
+              '${language.translate('loyalty_cfg_earn')} · ${loyaltyFormatLabel(language, 'RS')}',
+              _earnRs,
+            ),
+            rateRow(
               '${language.translate('loyalty_cfg_burn_cap')} · ${loyaltyFormatLabel(language, 'SM')}',
               _burnCapSm,
             ),
             rateRow(
               '${language.translate('loyalty_cfg_burn_cap')} · ${loyaltyFormatLabel(language, 'CL')}',
               _burnCapCl,
+            ),
+            rateRow(
+              '${language.translate('loyalty_cfg_burn_cap')} · ${loyaltyFormatLabel(language, 'RS')}',
+              _burnCapRs,
             ),
             if (widget.canEdit) ...[
               const SizedBox(height: 8),
@@ -444,7 +530,10 @@ Future<bool> showEditLoyaltyTerminalDialog(
 }) async {
   final language = context.read<LanguageCubit>();
   final name = TextEditingController(text: terminal.name);
-  var format = terminal.formatCode;
+  var format = kLoyaltyFormats.contains(terminal.formatCode)
+      ? terminal.formatCode
+      : 'SM';
+  var posSystem = normalizePosSystem(terminal.posSystem);
   var active = terminal.isActive;
   var coin = terminal.coinEnabled;
   var onecReg = terminal.onecRegister ?? '';
@@ -458,6 +547,7 @@ Future<bool> showEditLoyaltyTerminalDialog(
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TextField(
                 controller: name,
@@ -465,23 +555,43 @@ Future<bool> showEditLoyaltyTerminalDialog(
                   labelText: language.translate('loyalty_terminal_name'),
                 ),
               ),
-              DropdownButton<String>(
-                isExpanded: true,
-                value: format,
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: format,
+                decoration: InputDecoration(
+                  labelText: language.translate('loyalty_terminal_format'),
+                ),
                 items: [
-                  DropdownMenuItem(
-                    value: 'SM',
-                    child: Text(language.translate('loyalty_format_sm')),
-                  ),
-                  DropdownMenuItem(
-                    value: 'CL',
-                    child: Text(language.translate('loyalty_format_cl')),
-                  ),
+                  for (final f in kLoyaltyFormats)
+                    DropdownMenuItem(
+                      value: f,
+                      child: Text(loyaltyFormatLabel(language, f)),
+                    ),
                 ],
                 onChanged: (v) {
                   if (v != null) setDialog(() => format = v);
                 },
               ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: posSystem,
+                decoration: InputDecoration(
+                  labelText: language.translate('loyalty_pos_sys_label'),
+                  helperText: language.translate('loyalty_pos_sys_hint'),
+                  helperMaxLines: 3,
+                ),
+                items: [
+                  for (final p in kLoyaltyPosSystems)
+                    DropdownMenuItem(
+                      value: p,
+                      child: Text(loyaltyPosSystemLabel(language, p)),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialog(() => posSystem = v);
+                },
+              ),
+              const SizedBox(height: 8),
               DropdownButton<int>(
                 isExpanded: true,
                 value: posRegisters.any((r) => r.id == posRegId) ? posRegId : 0,
@@ -559,6 +669,7 @@ Future<bool> showEditLoyaltyTerminalDialog(
     coinEnabled: coin,
     onecRegister: onecReg,
     posRegisterId: posRegId,
+    posSystem: posSystem,
   );
   return true;
 }

@@ -289,18 +289,21 @@ class ApiNotificationsRepository implements NotificationsRepository {
         : DateTime.now();
     final typeRaw = (map['type'] ?? '').toString().toLowerCase();
     final type = switch (typeRaw) {
-      'audit' => NotificationType.audit,
+      'audit' || 'sms_failing' => NotificationType.audit,
       'forecast' || 'ai_forecast' => NotificationType.aiForecast,
       'advice' || 'ai_advice' => NotificationType.aiAdvice,
       'legal' || 'legal_calendar' => NotificationType.legalCalendar,
       _ => NotificationType.aiAdvice,
     };
+    final severity = typeRaw == 'sms_failing'
+        ? NotificationSeverity.critical
+        : NotificationSeverity.info;
     return AppNotification(
       id: id,
       title: (map['title'] ?? '').toString(),
       description: (map['message'] ?? map['description'] ?? '').toString(),
       type: type,
-      severity: NotificationSeverity.info,
+      severity: severity,
       dateTime: createdAt.toLocal(),
       isRead: map['is_read'] == true || map['isRead'] == true,
       link: map['link']?.toString(),

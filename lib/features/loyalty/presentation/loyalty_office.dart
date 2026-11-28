@@ -13,6 +13,7 @@ import 'loyalty_format.dart';
 import 'loyalty_member_sheet.dart';
 import 'loyalty_onec.dart';
 import 'loyalty_settings_config.dart';
+import 'loyalty_templates.dart';
 
 class LoyaltyMembersTab extends StatefulWidget {
   const LoyaltyMembersTab({
@@ -156,7 +157,7 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
                     _load();
                   },
                 ),
-              for (final fmt in const ['SM', 'CL'])
+              for (final fmt in kLoyaltyFormats)
                 FilterChip(
                   label: Text(loyaltyFormatLabel(language, fmt)),
                   selected: _format == fmt,
@@ -626,7 +627,7 @@ class _PurchaseFilterSheetState extends State<_PurchaseFilterSheet> {
                   selected: _window == w,
                   onSelected: (_) => setState(() => _window = w),
                 ),
-              for (final f in const ['SM', 'CL'])
+              for (final f in kLoyaltyFormats)
                 FilterChip(
                   label: Text(loyaltyFormatLabel(language, f)),
                   selected: _fmt == f,
@@ -687,6 +688,7 @@ class LoyaltyBirthdaysTab extends StatefulWidget {
 
 class _LoyaltyBirthdaysTabState extends State<LoyaltyBirthdaysTab> {
   var _days = 30;
+  String? _format;
   var _loading = true;
   String? _error;
   List<LoyaltyBirthday> _rows = const [];
@@ -702,6 +704,7 @@ class _LoyaltyBirthdaysTabState extends State<LoyaltyBirthdaysTab> {
     try {
       final rows = await context.read<LoyaltyRepository>().birthdays(
         days: _days,
+        fmt: _format,
       );
       if (!mounted) return;
       setState(() {
@@ -726,6 +729,7 @@ class _LoyaltyBirthdaysTabState extends State<LoyaltyBirthdaysTab> {
       children: [
         Wrap(
           spacing: 8,
+          runSpacing: 4,
           children: [
             for (final days in const [7, 14, 30])
               ChoiceChip(
@@ -735,6 +739,15 @@ class _LoyaltyBirthdaysTabState extends State<LoyaltyBirthdaysTab> {
                 selected: _days == days,
                 onSelected: (_) {
                   setState(() => _days = days);
+                  _load();
+                },
+              ),
+            for (final fmt in kLoyaltyFormats)
+              FilterChip(
+                label: Text(loyaltyFormatLabel(language, fmt)),
+                selected: _format == fmt,
+                onSelected: (selected) {
+                  setState(() => _format = selected ? fmt : null);
                   _load();
                 },
               ),
@@ -772,7 +785,9 @@ class _LoyaltyBirthdaysTabState extends State<LoyaltyBirthdaysTab> {
 }
 
 class LoyaltyMessagesTab extends StatefulWidget {
-  const LoyaltyMessagesTab({super.key});
+  const LoyaltyMessagesTab({super.key, this.canEdit = false});
+
+  final bool canEdit;
 
   @override
   State<LoyaltyMessagesTab> createState() => _LoyaltyMessagesTabState();
@@ -864,10 +879,17 @@ class _LoyaltyMessagesTabState extends State<LoyaltyMessagesTab> {
                 selected: _view == 'broadcasts',
                 onSelected: (_) => setState(() => _view = 'broadcasts'),
               ),
+              ChoiceChip(
+                label: Text(language.translate('loyalty_tpl_tab')),
+                selected: _view == 'templates',
+                onSelected: (_) => setState(() => _view = 'templates'),
+              ),
             ],
           ),
           const SizedBox(height: 8),
-          if (_view == 'broadcasts') ...[
+          if (_view == 'templates')
+            LoyaltyTemplatesSection(canEdit: widget.canEdit)
+          else if (_view == 'broadcasts') ...[
             if (_broadcasts.isEmpty)
               Text(language.translate('loyalty_messages_empty'))
             else
@@ -931,6 +953,7 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
   LoyaltySuspiciousReport? _suspicious;
   LoyaltyOnecChecksReport? _onecChecks;
   String _productsBy = 'product';
+  String? _productsFmt;
   late String _onecDay;
 
   @override
@@ -978,11 +1001,16 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
             dFrom: _dFrom,
             dTo: _dTo,
             by: _productsBy,
+            fmt: _productsFmt,
           );
           List<PairRow> pairs = const [];
           ItemsQuality? qual;
           try {
-            pairs = await repo.pairsReport(dFrom: _dFrom, dTo: _dTo);
+            pairs = await repo.pairsReport(
+              dFrom: _dFrom,
+              dTo: _dTo,
+              fmt: _productsFmt,
+            );
           } catch (_) {}
           try {
             qual = await repo.itemsQualityReport(from: _dFrom, to: _dTo);
@@ -1265,6 +1293,15 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
                     _load();
                   },
                 ),
+                for (final fmt in kLoyaltyFormats)
+                  FilterChip(
+                    label: Text(loyaltyFormatLabel(language, fmt)),
+                    selected: _productsFmt == fmt,
+                    onSelected: (selected) {
+                      setState(() => _productsFmt = selected ? fmt : null);
+                      _load();
+                    },
+                  ),
               ],
             ),
             if (_itemsQuality != null) ...[
@@ -1516,6 +1553,8 @@ class _LoyaltySettingsTabState extends State<LoyaltySettingsTab> {
               subtitle: Text(
                 [
                   loyaltyFormatLabel(language, terminal.formatCode),
+                  if (terminal.posSystem != '1c')
+                    loyaltyPosSystemLabel(language, terminal.posSystem),
                   if (terminal.coinEnabled)
                     language.translate('loyalty_pos_coin'),
                   if (terminal.posRegisterId != null)
@@ -1600,39 +1639,60 @@ class _LoyaltySettingsTabState extends State<LoyaltySettingsTab> {
     final language = context.read<LanguageCubit>();
     final name = TextEditingController();
     var format = 'SM';
+    var posSystem = '1c';
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialog) => AlertDialog(
           title: Text(language.translate('loyalty_terminal_add')),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: name,
-                decoration: InputDecoration(
-                  labelText: language.translate('loyalty_terminal_name'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: name,
+                  decoration: InputDecoration(
+                    labelText: language.translate('loyalty_terminal_name'),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              DropdownButton<String>(
-                isExpanded: true,
-                value: format,
-                items: [
-                  DropdownMenuItem(
-                    value: 'SM',
-                    child: Text(language.translate('loyalty_format_sm')),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: format,
+                  decoration: InputDecoration(
+                    labelText: language.translate('loyalty_terminal_format'),
                   ),
-                  DropdownMenuItem(
-                    value: 'CL',
-                    child: Text(language.translate('loyalty_format_cl')),
+                  items: [
+                    for (final f in kLoyaltyFormats)
+                      DropdownMenuItem(
+                        value: f,
+                        child: Text(loyaltyFormatLabel(language, f)),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setDialog(() => format = value);
+                  },
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: posSystem,
+                  decoration: InputDecoration(
+                    labelText: language.translate('loyalty_pos_sys_label'),
+                    helperText: language.translate('loyalty_pos_sys_hint'),
+                    helperMaxLines: 3,
                   ),
-                ],
-                onChanged: (value) {
-                  if (value != null) setDialog(() => format = value);
-                },
-              ),
-            ],
+                  items: [
+                    for (final p in kLoyaltyPosSystems)
+                      DropdownMenuItem(
+                        value: p,
+                        child: Text(loyaltyPosSystemLabel(language, p)),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setDialog(() => posSystem = value);
+                  },
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -1654,6 +1714,7 @@ class _LoyaltySettingsTabState extends State<LoyaltySettingsTab> {
       await context.read<LoyaltyRepository>().createTerminal(
         name: title,
         formatCode: format,
+        posSystem: posSystem,
       );
     });
   }

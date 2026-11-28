@@ -25,6 +25,7 @@ abstract class LoyaltyRepository {
     required String formatCode,
     String? onecRegister,
     int? posRegisterId,
+    String? posSystem,
   });
 
   Future<LoyaltyTerminal> updateTerminal(
@@ -35,6 +36,7 @@ abstract class LoyaltyRepository {
     bool? coinEnabled,
     String? onecRegister,
     int? posRegisterId,
+    String? posSystem,
   });
 
   Future<List<String>> onecRegisters();
@@ -154,11 +156,35 @@ abstract class LoyaltyRepository {
 
   Future<List<LoyaltyProductGroup>> productGroups();
 
-  Future<List<LoyaltyBirthday>> birthdays({int days = 30, int? status});
+  Future<List<LoyaltyBirthday>> birthdays({
+    int days = 30,
+    int? status,
+    String? fmt,
+  });
 
   Future<List<LoyaltyMessageRow>> messages({int page = 1});
 
   Future<LoyaltyMessageSummary> messageSummary();
+
+  Future<List<LoyaltyTemplate>> messageTemplates();
+
+  Future<String> previewMessageTemplate({
+    required String kind,
+    required String locale,
+    required String body,
+  });
+
+  Future<LoyaltyTemplate> saveMessageTemplate({
+    required String kind,
+    required String locale,
+    required String body,
+    String? note,
+  });
+
+  Future<List<LoyaltyTemplateVersion>> messageTemplateVersions({
+    required String kind,
+    required String locale,
+  });
 
   Future<List<LoyaltyBroadcastRow>> broadcasts();
 

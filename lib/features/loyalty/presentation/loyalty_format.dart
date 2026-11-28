@@ -1,11 +1,59 @@
 import '../../../core/localization/language_cubit.dart';
+import '../domain/loyalty_models.dart';
 import '../domain/loyalty_sizes.dart';
 
 String loyaltyStatusLabel(LanguageCubit language, int status) =>
     language.translate('loyalty_status_$status');
 
-String loyaltyFormatLabel(LanguageCubit language, String code) => language
-    .translate(code == 'CL' ? 'loyalty_format_cl' : 'loyalty_format_sm');
+String loyaltyFormatLabel(LanguageCubit language, String code) {
+  return switch (code) {
+    'SM' => language.translate('loyalty_format_sm'),
+    'CL' => language.translate('loyalty_format_cl'),
+    'RS' => language.translate('loyalty_format_rs'),
+    _ => code,
+  };
+}
+
+String loyaltyPosSystemLabel(LanguageCubit language, String? posSystem) {
+  final key = normalizePosSystem(posSystem);
+  return language.translate('loyalty_pos_sys_$key');
+}
+
+/// Слова кассира для выбранной кассы программы (0080): «в 1С» / «в iiko» / «на кассе».
+class LoyaltyPosWords {
+  const LoyaltyPosWords({required this.inPos, required this.ofPos});
+
+  final String inPos;
+  final String ofPos;
+}
+
+LoyaltyPosWords loyaltyPosWords(LanguageCubit language, String? posSystem) {
+  final key = normalizePosSystem(posSystem);
+  return LoyaltyPosWords(
+    inPos: language.translate('loyalty_pos_sys_in_$key'),
+    ofPos: language.translate('loyalty_pos_sys_of_$key'),
+  );
+}
+
+String withPosWords(String text, LoyaltyPosWords words) =>
+    text.replaceAll('{in}', words.inPos).replaceAll('{of}', words.ofPos);
+
+String loyaltyOnecMethodLabel(LanguageCubit language, String method) {
+  return language.translate(switch (method) {
+    'find' => 'loyalty_onec_method_find',
+    'release' => 'loyalty_onec_method_release',
+    'purchase' => 'loyalty_onec_method_purchase',
+    'cancel' => 'loyalty_onec_method_cancel',
+    'ping' => 'loyalty_onec_method_ping',
+    _ => 'loyalty_onec_method_other',
+  });
+}
+
+String loyaltyTemplateVarHint(LanguageCubit language, String varName) {
+  final key = 'loyalty_tpl_var_$varName';
+  final translated = language.translate(key);
+  return translated == key ? varName : translated;
+}
 
 String loyaltyModeLabel(LanguageCubit language, String? mode) {
   return language.translate(switch (mode) {
@@ -119,6 +167,13 @@ String loyaltyReferrerSourceLabel(LanguageCubit language, String? source) {
 
 String loyaltyMessageKindLabel(LanguageCubit language, String kind) {
   const known = {
+    'keep_on_track': 'loyalty_msg_kind_keep_on_track',
+    'keep_reachable': 'loyalty_msg_kind_keep_reachable',
+    'keep_far': 'loyalty_msg_kind_keep_far',
+    'keep_done': 'loyalty_msg_kind_keep_done',
+    'up': 'loyalty_msg_kind_up',
+    'month_kept': 'loyalty_msg_kind_month_kept',
+    'month_down': 'loyalty_msg_kind_month_down',
     'welcome_bonus': 'loyalty_msg_kind_welcome_bonus',
     'raffle_code': 'loyalty_msg_kind_raffle_code',
     'raffle_win': 'loyalty_msg_kind_raffle_win',

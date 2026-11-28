@@ -69,6 +69,13 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
 
   LoyaltyRepository get _repo => context.read<LoyaltyRepository>();
 
+  LoyaltyTerminal? get _terminal {
+    for (final t in widget.terminals) {
+      if (t.id == _terminalId) return t;
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -247,6 +254,9 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
     final preview = _pos?.preview;
     final member = _pos?.member;
     final priced = preview?.priced == true;
+    final pw = loyaltyPosWords(language, _terminal?.posSystem);
+    final cardVal =
+        double.tryParse(_card.text.trim().replaceAll(',', '.')) ?? 0;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
@@ -268,7 +278,12 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
                 DropdownMenuItem(
                   value: terminal.id,
                   child: Text(
-                    '${terminal.name} · ${loyaltyFormatLabel(language, terminal.formatCode)}',
+                    [
+                      terminal.name,
+                      loyaltyFormatLabel(language, terminal.formatCode),
+                      if (terminal.posSystem != '1c')
+                        loyaltyPosSystemLabel(language, terminal.posSystem),
+                    ].join(' · '),
                   ),
                 ),
             ],
@@ -337,7 +352,10 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
           TextField(
             controller: _bill,
             decoration: InputDecoration(
-              labelText: language.translate('loyalty_pos_bill'),
+              labelText: withPosWords(
+                language.translate('loyalty_pos_bill_of'),
+                pw,
+              ),
             ),
           ),
           const SizedBox(height: 8),
@@ -370,7 +388,7 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
         ],
         if (priced && preview != null) ...[
           const SizedBox(height: 12),
-          _Quote(preview: preview),
+          _Quote(preview: preview, posWords: pw, cardAmount: cardVal),
           if (!_acked) ...[
             const SizedBox(height: 8),
             _Banner(language.translate('loyalty_pos_changed'), warn: true),
@@ -515,6 +533,7 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
 
   Future<void> _returnBill() async {
     final language = context.read<LanguageCubit>();
+    final pw = loyaltyPosWords(language, _terminal?.posSystem);
     final bill = TextEditingController();
     final amount = TextEditingController();
     final note = TextEditingController();
@@ -528,7 +547,10 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
             TextField(
               controller: bill,
               decoration: InputDecoration(
-                labelText: language.translate('loyalty_pos_return_bill'),
+                labelText: withPosWords(
+                  language.translate('loyalty_pos_bill_of'),
+                  pw,
+                ),
               ),
             ),
             TextField(
@@ -564,20 +586,31 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
       return;
     }
     await _guard(() async {
-      await _repo.returnBill(
+      final res = await _repo.returnBill(
         terminalId: _terminalId!,
         billExtId: bill.text,
         amount: amount.text.trim().replaceAll(',', '.'),
         note: note.text,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.read<LanguageCubit>().translate('loyalty_pos_return_done'),
-          ),
-        ),
-      );
+      final lang = context.read<LanguageCubit>();
+      final ret = jsonMap(res['return']);
+      var msg = lang.translate('loyalty_pos_return_done');
+      if (ret['coupon_action'] == 'restored') {
+        final coupon = jsonNum(ret['reversed_coupon']);
+        final couponText = formatLocalizedNumber(
+          context,
+          coupon,
+          minimumFractionDigits: 2,
+          maximumFractionDigits: 2,
+        );
+        final hint = withPosWords(
+          lang.translate('loyalty_return_coupon_pos'),
+          pw,
+        ).replaceAll('{coupon}', couponText);
+        msg = '$msg · $hint';
+      }
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
       await _loadBills();
     });
     bill.dispose();
@@ -659,6 +692,7 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
 
   Future<void> _late() async {
     final language = context.read<LanguageCubit>();
+    final pw = loyaltyPosWords(language, _terminal?.posSystem);
     final phone = TextEditingController();
     final bill = TextEditingController();
     final amount = TextEditingController();
@@ -681,7 +715,10 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
             TextField(
               controller: bill,
               decoration: InputDecoration(
-                labelText: language.translate('loyalty_pos_bill'),
+                labelText: withPosWords(
+                  language.translate('loyalty_pos_bill_of'),
+                  pw,
+                ),
               ),
             ),
             TextField(
@@ -761,9 +798,15 @@ class _Banner extends StatelessWidget {
 }
 
 class _Quote extends StatelessWidget {
-  const _Quote({required this.preview});
+  const _Quote({
+    required this.preview,
+    required this.posWords,
+    this.cardAmount = 0,
+  });
 
   final LoyaltyPreview preview;
+  final LoyaltyPosWords posWords;
+  final double cardAmount;
 
   @override
   Widget build(BuildContext context) {
@@ -774,16 +817,22 @@ class _Quote extends StatelessWidget {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     );
+    final couponApplied = preview.coupon.applied ? preview.coupon.amount : 0.0;
     final rows = <(String, String)>[
       (
         language.translate('loyalty_pos_mode'),
         loyaltyModeLabel(language, preview.mode),
       ),
-      if (preview.amountBeforeCoupon != null && preview.coupon.applied)
+      if (preview.amountBeforeCoupon != null && preview.coupon.applied) ...[
         (
           language.translate('loyalty_pos_before_coupon'),
           money(preview.amountBeforeCoupon!),
         ),
+        (
+          withPosWords(language.translate('loyalty_pos_total_in'), posWords),
+          money(preview.amount ?? 0),
+        ),
+      ],
       (language.translate('loyalty_pos_earn'), money(preview.earn)),
       (language.translate('loyalty_pos_burn'), money(preview.burn)),
       (language.translate('loyalty_pos_coin'), money(preview.coin)),
@@ -799,7 +848,19 @@ class _Quote extends StatelessWidget {
           ),
         ),
     ];
+    final punchKey = couponApplied > 0
+        ? (preview.payk > 0
+              ? 'loyalty_pos_punch_coupon'
+              : 'loyalty_pos_punch_coupon_plain')
+        : (preview.payk > 0 ? 'loyalty_pos_punch' : 'loyalty_pos_punch_plain');
+    final punchText = withPosWords(language.translate(punchKey), posWords)
+        .replaceAll('{coupon}', money(couponApplied))
+        .replaceAll('{amount}', money(preview.amount ?? 0))
+        .replaceAll('{b}', money(preview.payk))
+        .replaceAll('{card}', money(cardAmount))
+        .replaceAll('{cash}', money(preview.cashToPay));
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final row in rows)
           Padding(
@@ -811,6 +872,13 @@ class _Quote extends StatelessWidget {
               ],
             ),
           ),
+        const SizedBox(height: 6),
+        Text(
+          punchText,
+          style: context.textStyles.captionSans.copyWith(
+            color: context.colors.textSecondary,
+          ),
+        ),
       ],
     );
   }

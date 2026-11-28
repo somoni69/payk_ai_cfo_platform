@@ -142,7 +142,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
         ),
         _Tab(
           language.translate('loyalty_tab_messages'),
-          const LoyaltyMessagesTab(),
+          LoyaltyMessagesTab(canEdit: canEdit),
         ),
         if (canManage)
           _Tab(

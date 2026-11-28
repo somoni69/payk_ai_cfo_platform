@@ -95,6 +95,20 @@ class MockIntegrationsRepository implements IntegrationsRepository {
   }
 
   @override
+  Future<SmsLogPage> getSmsLog({
+    String? q,
+    bool failedOnly = false,
+    int? beforeId,
+    int limit = 50,
+  }) async {
+    return const SmsLogPage(
+      items: [],
+      more: false,
+      summary: SmsLogSummary(total: 0, delivered: 0, failed: 0, pending: 0),
+    );
+  }
+
+  @override
   Future<AiProbeResult> testAi() async {
     return const AiProbeResult(
       ok: true,

@@ -103,6 +103,7 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
     required String formatCode,
     String? onecRegister,
     int? posRegisterId,
+    String? posSystem,
   }) => _call(() async {
     final response = await _dio.post<dynamic>(
       '/loyalty/terminals',
@@ -113,6 +114,7 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
           'onec_register': onecRegister,
         if (posRegisterId != null && posRegisterId > 0)
           'pos_register_id': posRegisterId,
+        if (posSystem != null && posSystem.isNotEmpty) 'pos_system': posSystem,
       },
     );
     return LoyaltyTerminal.fromJson(_map(response.data));
@@ -127,6 +129,7 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
     bool? coinEnabled,
     String? onecRegister,
     int? posRegisterId,
+    String? posSystem,
   }) => _call(() async {
     final response = await _dio.patch<dynamic>(
       '/loyalty/terminals/$id',
@@ -137,6 +140,7 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
         if (coinEnabled != null) 'coin_enabled': coinEnabled,
         if (onecRegister != null) 'onec_register': onecRegister,
         if (posRegisterId != null) 'pos_register_id': posRegisterId,
+        if (posSystem != null && posSystem.isNotEmpty) 'pos_system': posSystem,
       },
     );
     return LoyaltyTerminal.fromJson(_map(response.data));
@@ -493,21 +497,28 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
   }, fallback: ErrorKeys.loadFailed);
 
   @override
-  Future<List<LoyaltyBirthday>> birthdays({int days = 30, int? status}) =>
-      _call(() async {
-        final response = await _dio.get<dynamic>(
-          '/loyalty/birthdays',
-          queryParameters: {'days': days, if (status != null) 'status': status},
-        );
-        final data = response.data;
-        final raw = data is Map ? data['items'] : data;
-        if (raw is! List) return const [];
-        return [
-          for (final item in raw)
-            if (item is Map)
-              LoyaltyBirthday.fromJson(Map<String, dynamic>.from(item)),
-        ];
-      }, fallback: ErrorKeys.loadFailed);
+  Future<List<LoyaltyBirthday>> birthdays({
+    int days = 30,
+    int? status,
+    String? fmt,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/birthdays',
+      queryParameters: {
+        'days': days,
+        if (status != null) 'status': status,
+        if (fmt != null && fmt.isNotEmpty) 'fmt': fmt,
+      },
+    );
+    final data = response.data;
+    final raw = data is Map ? data['items'] : data;
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          LoyaltyBirthday.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }, fallback: ErrorKeys.loadFailed);
 
   @override
   Future<List<LoyaltyMessageRow>> messages({int page = 1}) => _call(() async {
@@ -528,6 +539,67 @@ class ApiLoyaltyRepository implements LoyaltyRepository {
   Future<LoyaltyMessageSummary> messageSummary() => _call(() async {
     final response = await _dio.get<dynamic>('/loyalty/messages/summary');
     return LoyaltyMessageSummary.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<List<LoyaltyTemplate>> messageTemplates() => _call(() async {
+    final response = await _dio.get<dynamic>('/loyalty/messages/templates');
+    final data = response.data;
+    if (data is! List) return const [];
+    return [
+      for (final item in data)
+        if (item is Map)
+          LoyaltyTemplate.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }, fallback: ErrorKeys.loadFailed);
+
+  @override
+  Future<String> previewMessageTemplate({
+    required String kind,
+    required String locale,
+    required String body,
+  }) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/messages/templates/preview',
+      data: {'kind': kind, 'locale': locale, 'body': body},
+    );
+    return '${_map(response.data)['text'] ?? ''}';
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<LoyaltyTemplate> saveMessageTemplate({
+    required String kind,
+    required String locale,
+    required String body,
+    String? note,
+  }) => _call(() async {
+    final response = await _dio.post<dynamic>(
+      '/loyalty/messages/templates',
+      data: {
+        'kind': kind,
+        'locale': locale,
+        'body': body.trim(),
+        if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+      },
+    );
+    return LoyaltyTemplate.fromJson(_map(response.data));
+  }, fallback: ErrorKeys.saveFailed);
+
+  @override
+  Future<List<LoyaltyTemplateVersion>> messageTemplateVersions({
+    required String kind,
+    required String locale,
+  }) => _call(() async {
+    final response = await _dio.get<dynamic>(
+      '/loyalty/messages/templates/$kind/$locale',
+    );
+    final data = response.data;
+    if (data is! List) return const [];
+    return [
+      for (final item in data)
+        if (item is Map)
+          LoyaltyTemplateVersion.fromJson(Map<String, dynamic>.from(item)),
+    ];
   }, fallback: ErrorKeys.loadFailed);
 
   @override

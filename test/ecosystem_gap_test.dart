@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:payk_ai_cfo_platform/core/localization/language_cubit.dart';
 import 'package:payk_ai_cfo_platform/features/cash/domain/pos_documents.dart';
 import 'package:payk_ai_cfo_platform/features/cash/domain/pos_pricing.dart';
 import 'package:payk_ai_cfo_platform/features/leads/domain/lead_models.dart';
 import 'package:payk_ai_cfo_platform/features/loyalty/domain/loyalty_models.dart';
 import 'package:payk_ai_cfo_platform/features/loyalty/domain/loyalty_sizes.dart';
+import 'package:payk_ai_cfo_platform/features/loyalty/presentation/loyalty_format.dart';
 import 'package:payk_ai_cfo_platform/features/showcase/domain/showcase_models.dart';
 
 void main() {
@@ -340,4 +342,157 @@ void main() {
     expect(card.state, 'live');
     expect(card.toInput()['art'], 'gem');
   });
+
+  test(
+    'loyalty RS restaurant format, iiko pos_system, Google link, release log, and templates parse',
+    () {
+      expect(kLoyaltyFormats, ['SM', 'CL', 'RS']);
+      expect(kLoyaltyPosSystems, ['1c', 'iiko', 'other']);
+      expect(normalizePosSystem('iiko'), 'iiko');
+      expect(normalizePosSystem('other'), 'other');
+      expect(normalizePosSystem('unknown'), '1c');
+      expect(normalizePosSystem(null), '1c');
+
+      final iikoTerminal = LoyaltyTerminal.fromJson({
+        'id': 12,
+        'name': 'Ресторан 1',
+        'format_code': 'RS',
+        'is_active': true,
+        'coin_enabled': true,
+        'pos_system': 'iiko',
+      });
+      expect(iikoTerminal.formatCode, 'RS');
+      expect(iikoTerminal.posSystem, 'iiko');
+
+      final legacyTerminal = LoyaltyTerminal.fromJson({
+        'id': 13,
+        'name': 'СМ 1',
+        'format_code': 'SM',
+      });
+      expect(legacyTerminal.posSystem, '1c');
+
+      final card = LoyaltyMemberCard.fromJson({
+        'id': 9,
+        'first_name': 'Нилуфар',
+        'last_name': 'А.',
+        'phone': '+992900000001',
+        'status': 3,
+        'balance': 240.5,
+        'debt': 0,
+        'spend_month': 4500,
+        'spend_sm': 1000,
+        'spend_cl': 2000,
+        'spend_rs': 1500,
+        'is_staff': false,
+        'messages': true,
+        'google': true,
+        'google_email': 'nilufar@gmail.com',
+        'card': {
+          'on_hold': 15,
+          'rates': {
+            'SM': {'earn': 0.05, 'burn_cap': 0.02},
+            'CL': {'earn': 0.15, 'burn_cap': 0.2},
+            'RS': {'earn': 0.15, 'burn_cap': 0.2},
+          },
+        },
+        'coupons': [
+          {
+            'id': 1,
+            'amount': 80,
+            'min_bill_sm': 800,
+            'min_bill_cl': 400,
+            'min_bill_rs': 400,
+            'valid_from': '2026-11-20',
+            'valid_to': '2026-12-04',
+            'status': 'issued',
+            'year': 2026,
+          },
+        ],
+        'months': [
+          {
+            'month': '2026-11',
+            'status_start': 2,
+            'status_end': 3,
+            'spend': 4500,
+            'spend_sm': 1000,
+            'spend_cl': 2000,
+            'spend_rs': 1500,
+            'status_next': 3,
+          },
+        ],
+        'bills': const [],
+      });
+      expect(card.member.spendRs, 1500);
+      expect(card.member.copyWithSizes(shoeSize: '38').spendRs, 1500);
+      expect(card.google, isTrue);
+      expect(card.googleEmail, 'nilufar@gmail.com');
+      expect(card.rates['RS']?.earn, 0.15);
+      expect(card.rates['RS']?.burnCap, 0.2);
+      expect(card.coupons.single.minBillRs, 400);
+      expect(card.months.single.spendRs, 1500);
+
+      final logEntry = OnecLogEntry.fromJson({
+        'id': 42,
+        'at': '2026-11-27T12:00:00Z',
+        'method': 'release',
+        'status': 200,
+        'ok': true,
+        'duration_ms': 18,
+        'client': 'iiko/1.0.0',
+      });
+      expect(logEntry.method, 'release');
+      expect(logEntry.client, 'iiko/1.0.0');
+      expect(logEntry.clientShort, 'iiko');
+
+      final tpl = LoyaltyTemplate.fromJson({
+        'kind': 'purchase_earn',
+        'vars': ['store', 'amount', 'items'],
+        'defaults': {'tj': 'Харид: {items}', 'ru': 'Покупки: {items}'},
+        'tj': {
+          'body': 'Харид: {items}',
+          'is_default': true,
+          'preview': 'Харид: Нон',
+        },
+        'ru': {
+          'body': 'Покупки: {items}',
+          'is_default': false,
+          'version': 2,
+          'preview': 'Покупки: Хлеб',
+        },
+      });
+      expect(tpl.vars, contains('items'));
+      expect(tpl.ofLocale('ru').version, 2);
+      expect(tpl.defaultOf('tj'), 'Харид: {items}');
+
+      final lang = LanguageCubit();
+      expect(loyaltyFormatLabel(lang, 'RS'), 'Ресторан');
+      expect(loyaltyPosSystemLabel(lang, 'iiko'), 'iiko');
+      expect(loyaltyOnecMethodLabel(lang, 'release'), 'Освобождение');
+      final iikoWords = loyaltyPosWords(lang, 'iiko');
+      expect(
+        withPosWords(lang.translate('loyalty_pos_bill_of'), iikoWords),
+        'Номер чека iiko',
+      );
+      expect(
+        withPosWords(lang.translate('loyalty_pos_total_in'), iikoWords),
+        'Итог в iiko',
+      );
+      final otherWords = loyaltyPosWords(lang, 'other');
+      expect(
+        withPosWords(lang.translate('loyalty_pos_total_in'), otherWords),
+        'Итог на кассе',
+      );
+      lang.setLanguage('tg');
+      expect(loyaltyFormatLabel(lang, 'RS'), 'Ресторан');
+      expect(loyaltyOnecMethodLabel(lang, 'release'), 'Озод кардан');
+      expect(
+        withPosWords(
+          lang.translate('loyalty_pos_bill_of'),
+          loyaltyPosWords(lang, 'iiko'),
+        ),
+        'Рақами чеки iiko',
+      );
+      lang.close();
+    },
+  );
 }

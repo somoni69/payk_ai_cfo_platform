@@ -67,6 +67,21 @@ class MockIntegrationsTestRepository implements IntegrationsRepository {
   }
 
   @override
+  Future<SmsLogPage> getSmsLog({
+    String? q,
+    bool failedOnly = false,
+    int? beforeId,
+    int limit = 50,
+  }) async {
+    if (shouldFail) throw Exception('Sms log failed');
+    return const SmsLogPage(
+      items: [],
+      more: false,
+      summary: SmsLogSummary(total: 0, delivered: 0, failed: 0, pending: 0),
+    );
+  }
+
+  @override
   Future<AiProbeResult> testAi() async {
     if (shouldFail) throw Exception('Ai failed');
     return const AiProbeResult(ok: true, model: 'claude-3-5-sonnet');
@@ -215,6 +230,111 @@ void main() {
 
       expectLater(bloc.stream, emitsInOrder(expected));
       bloc.add(const LoadTelegramLinkRequested());
+    });
+  });
+
+  group('SMS log models and helpers', () {
+    test('normalizeSmsTestPhone accepts 9-digit and 992 12-digit numbers', () {
+      expect(normalizeSmsTestPhone('90 111 22 33'), '+992901112233');
+      expect(normalizeSmsTestPhone('+992 (90) 111-22-33'), '+992901112233');
+      expect(normalizeSmsTestPhone('992901112233'), '+992901112233');
+      expect(normalizeSmsTestPhone('12345'), isNull);
+      expect(normalizeSmsTestPhone('+79991112233'), isNull);
+    });
+
+    test('formatSmsPhone formats Tajik numbers and preserves others', () {
+      expect(formatSmsPhone('+992901112233'), '+992 90 111 22 33');
+      expect(formatSmsPhone('+79991112233'), '+79991112233');
+    });
+
+    test('parseSmsServerTime treats bare timestamps as UTC', () {
+      final bare = parseSmsServerTime('2026-11-28T05:10:00');
+      final zoned = parseSmsServerTime('2026-11-28T05:10:00Z');
+      expect(bare, isNotNull);
+      expect(bare!.isUtc, isTrue);
+      expect(bare, zoned);
+    });
+
+    test('SmsLogPage.fromJson parses summary, items, delivered and stale', () {
+      final now = DateTime.utc(2026, 11, 28, 10, 40, 0);
+      final page = SmsLogPage.fromJson({
+        'more': true,
+        'keep_days': 90,
+        'summary': {'total': 10, 'delivered': 7, 'failed': 2, 'pending': 1},
+        'items': [
+          {
+            'id': 42,
+            'at': '2026-11-28T10:00:00',
+            'kind': 'loyalty_code',
+            'kind_label': 'Код входа «ПАЙК»',
+            'phone': '+992901112233',
+            'status': 'SENT',
+            'status_label': 'Отправлено оператору',
+            'failed': false,
+            'final': false,
+            'operator': 'Tcell',
+            'parts': 1,
+            'error': null,
+            'status_at': null,
+          },
+          {
+            'id': 41,
+            'at': '2026-11-28T10:25:00Z',
+            'kind': 'test',
+            'kind_label': 'Пробная SMS',
+            'phone': '+992935001122',
+            'status': 'DELIVERED',
+            'status_label': 'Доставлено',
+            'failed': false,
+            'final': true,
+            'operator': 'Megafon',
+            'parts': 1,
+            'error': null,
+            'status_at': '2026-11-28T10:25:08Z',
+          },
+        ],
+      });
+
+      expect(page.more, isTrue);
+      expect(page.keepDays, 90);
+      expect(page.summary.total, 10);
+      expect(page.summary.delivered, 7);
+      expect(page.summary.failed, 2);
+      expect(page.summary.pending, 1);
+      expect(page.items, hasLength(2));
+
+      final pending = page.items[0];
+      expect(pending.isDelivered, isFalse);
+      expect(pending.isStale(now: now), isTrue);
+      expect(
+        pending.isStale(now: DateTime.utc(2026, 11, 28, 10, 20, 0)),
+        isFalse,
+      );
+
+      final delivered = page.items[1];
+      expect(delivered.isDelivered, isTrue);
+      expect(delivered.isStale(now: now), isFalse);
+      expect(delivered.statusAt, DateTime.utc(2026, 11, 28, 10, 25, 8));
+    });
+
+    test('SmsTestResult.fromJson captures id, status, reason, and detail', () {
+      final ok = SmsTestResult.fromJson({
+        'ok': true,
+        'id': 'pm-1',
+        'status': 'SERVICE_ACCEPTED',
+      }, '+992901112233');
+      expect(ok.ok, isTrue);
+      expect(ok.id, 'pm-1');
+      expect(ok.status, 'SERVICE_ACCEPTED');
+
+      final rejected = SmsTestResult.fromJson({
+        'ok': false,
+        'reason': 'not_configured',
+        'detail': 'missing key',
+      }, '+992901112233');
+      expect(rejected.ok, isFalse);
+      expect(rejected.reason, 'not_configured');
+      expect(rejected.detail, 'missing key');
     });
   });
 }

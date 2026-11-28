@@ -172,7 +172,7 @@ class _LoyaltyOnecConnectionsSectionState
             child: LinearProgressIndicator(),
           )
         else ...[
-          for (final fmt in const ['SM', 'CL'])
+          for (final fmt in kLoyaltyFormats)
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(loyaltyFormatLabel(language, fmt)),
@@ -709,12 +709,25 @@ class _OnecLogSheetState extends State<_OnecLogSheet> {
       await showDialog<void>(
         context: context,
         builder: (dlg) => AlertDialog(
-          title: Text('${entry.method} · HTTP ${entry.status}'),
+          title: Text(
+            '${loyaltyOnecMethodLabel(language, entry.method)}'
+            '${entry.clientShort != null ? ' · ${entry.clientShort}' : ''}'
+            ' · HTTP ${entry.status}',
+          ),
           content: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (full.entry.client != null) ...[
+                  Text(
+                    'X-Payk-Client: ${full.entry.client}',
+                    style: context.textStyles.captionSans.copyWith(
+                      color: context.colors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
                 Text(
                   language.translate('loyalty_onec_log_request'),
                   style: context.textStyles.captionSans.copyWith(
@@ -787,10 +800,20 @@ class _OnecLogSheetState extends State<_OnecLogSheet> {
           Wrap(
             spacing: 6,
             children: [
-              for (final m in const ['', 'find', 'purchase', 'cancel', 'ping'])
+              for (final m in const [
+                '',
+                'find',
+                'release',
+                'purchase',
+                'cancel',
+                'ping',
+                'other',
+              ])
                 ChoiceChip(
                   label: Text(
-                    m.isEmpty ? language.translate('cash_receipt_all') : m,
+                    m.isEmpty
+                        ? language.translate('cash_receipt_all')
+                        : loyaltyOnecMethodLabel(language, m),
                   ),
                   selected: _method == m,
                   onSelected: (_) {
@@ -824,7 +847,10 @@ class _OnecLogSheetState extends State<_OnecLogSheet> {
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 title: Text(
-                  '${item.method} · ${item.status} · ${item.durationMs}ms${item.number != null ? ' · №${item.number}' : ''}',
+                  '${loyaltyOnecMethodLabel(language, item.method)}'
+                  '${item.clientShort != null ? ' [${item.clientShort}]' : ''}'
+                  ' · ${item.status} · ${item.durationMs}ms'
+                  '${item.number != null ? ' · №${item.number}' : ''}',
                   style: TextStyle(
                     color: item.ok ? null : colors.accentRed,
                     fontWeight: FontWeight.w600,
@@ -840,6 +866,7 @@ class _OnecLogSheetState extends State<_OnecLogSheet> {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       ),
+                    if (item.customer != null) item.customer!,
                     if (item.shop != null) item.shop!,
                     if (item.errorMessage != null) item.errorMessage!,
                   ].join(' · '),

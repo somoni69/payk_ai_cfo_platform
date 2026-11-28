@@ -83,6 +83,7 @@ class LoyaltyMemberCoupon {
     required this.amount,
     required this.minBillSm,
     required this.minBillCl,
+    this.minBillRs = 0,
     required this.validFrom,
     required this.validTo,
     required this.status,
@@ -94,6 +95,7 @@ class LoyaltyMemberCoupon {
   final double amount;
   final double minBillSm;
   final double minBillCl;
+  final double minBillRs;
   final String validFrom;
   final String validTo;
   final String status;
@@ -106,11 +108,47 @@ class LoyaltyMemberCoupon {
       amount: jsonNum(json['amount']),
       minBillSm: jsonNum(json['min_bill_sm']),
       minBillCl: jsonNum(json['min_bill_cl']),
+      minBillRs: jsonNum(json['min_bill_rs']),
       validFrom: '${json['valid_from'] ?? ''}',
       validTo: '${json['valid_to'] ?? ''}',
       status: '${json['status'] ?? ''}',
       year: jsonInt(json['year']),
       usedAt: _optStr(json['used_at']),
+    );
+  }
+}
+
+class LoyaltyMemberMonth {
+  const LoyaltyMemberMonth({
+    required this.month,
+    required this.statusStart,
+    required this.statusEnd,
+    required this.spend,
+    this.spendSm = 0,
+    this.spendCl = 0,
+    this.spendRs = 0,
+    required this.statusNext,
+  });
+
+  final String month;
+  final int statusStart;
+  final int statusEnd;
+  final double spend;
+  final double spendSm;
+  final double spendCl;
+  final double spendRs;
+  final int statusNext;
+
+  factory LoyaltyMemberMonth.fromJson(Map<String, dynamic> json) {
+    return LoyaltyMemberMonth(
+      month: '${json['month'] ?? ''}',
+      statusStart: jsonInt(json['status_start']),
+      statusEnd: jsonInt(json['status_end']),
+      spend: jsonNum(json['spend']),
+      spendSm: jsonNum(json['spend_sm']),
+      spendCl: jsonNum(json['spend_cl']),
+      spendRs: jsonNum(json['spend_rs']),
+      statusNext: jsonInt(json['status_next']),
     );
   }
 }
@@ -1362,6 +1400,7 @@ class OnecLogEntry {
     this.amount,
     this.customer,
     this.operationId,
+    this.client,
   });
 
   final int id;
@@ -1380,6 +1419,18 @@ class OnecLogEntry {
   final String? customer;
   final String? operationId;
 
+  /// Кто прислал запрос (`X-Payk-Client`): например `iiko/1.0.0` у плагина iiko.
+  final String? client;
+
+  /// Короткое имя клиента для списка (`iiko/1.0.0` → `iiko`).
+  String? get clientShort {
+    final raw = client;
+    if (raw == null || raw.isEmpty) return null;
+    final name = raw.split('/').first.trim();
+    if (name.isEmpty) return raw;
+    return name.length > 16 ? '${name.substring(0, 15)}…' : name;
+  }
+
   factory OnecLogEntry.fromJson(Map<String, dynamic> json) {
     return OnecLogEntry(
       id: jsonInt(json['id']),
@@ -1397,6 +1448,7 @@ class OnecLogEntry {
       amount: _optNum(json['amount']),
       customer: _optStr(json['customer']),
       operationId: _optStr(json['operation_id']),
+      client: _optStr(json['client']),
     );
   }
 }
@@ -1828,6 +1880,100 @@ class PosRegisterLite {
       id: jsonInt(json['id']),
       name: '${json['name'] ?? ''}',
       isActive: json['is_active'] != false,
+    );
+  }
+}
+
+// ---------------------------------------------------------------- шаблоны сообщений
+
+class LoyaltyTemplateLocale {
+  const LoyaltyTemplateLocale({
+    required this.body,
+    required this.isDefault,
+    required this.preview,
+    this.version,
+    this.updatedAt,
+    this.author,
+    this.note,
+  });
+
+  final String body;
+  final int? version;
+  final bool isDefault;
+  final String? updatedAt;
+  final String? author;
+  final String? note;
+  final String preview;
+
+  factory LoyaltyTemplateLocale.fromJson(Map<String, dynamic> json) {
+    return LoyaltyTemplateLocale(
+      body: '${json['body'] ?? ''}',
+      version: _optInt(json['version']),
+      isDefault: json['is_default'] != false,
+      updatedAt: _optStr(json['updated_at']),
+      author: _optStr(json['author']),
+      note: _optStr(json['note']),
+      preview: '${json['preview'] ?? ''}',
+    );
+  }
+}
+
+class LoyaltyTemplate {
+  const LoyaltyTemplate({
+    required this.kind,
+    required this.vars,
+    required this.defaultTj,
+    required this.defaultRu,
+    required this.tj,
+    required this.ru,
+  });
+
+  final String kind;
+  final List<String> vars;
+  final String defaultTj;
+  final String defaultRu;
+  final LoyaltyTemplateLocale tj;
+  final LoyaltyTemplateLocale ru;
+
+  LoyaltyTemplateLocale ofLocale(String locale) => locale == 'ru' ? ru : tj;
+  String defaultOf(String locale) => locale == 'ru' ? defaultRu : defaultTj;
+
+  factory LoyaltyTemplate.fromJson(Map<String, dynamic> json) {
+    final rawVars = json['vars'];
+    final defs = jsonMap(json['defaults']);
+    return LoyaltyTemplate(
+      kind: '${json['kind'] ?? ''}',
+      vars: rawVars is List ? [for (final v in rawVars) '$v'] : const [],
+      defaultTj: '${defs['tj'] ?? ''}',
+      defaultRu: '${defs['ru'] ?? ''}',
+      tj: LoyaltyTemplateLocale.fromJson(jsonMap(json['tj'])),
+      ru: LoyaltyTemplateLocale.fromJson(jsonMap(json['ru'])),
+    );
+  }
+}
+
+class LoyaltyTemplateVersion {
+  const LoyaltyTemplateVersion({
+    required this.version,
+    required this.body,
+    this.note,
+    this.author,
+    this.createdAt,
+  });
+
+  final int version;
+  final String body;
+  final String? note;
+  final String? author;
+  final String? createdAt;
+
+  factory LoyaltyTemplateVersion.fromJson(Map<String, dynamic> json) {
+    return LoyaltyTemplateVersion(
+      version: jsonInt(json['version']),
+      body: '${json['body'] ?? ''}',
+      note: _optStr(json['note']),
+      author: _optStr(json['author']),
+      createdAt: _optStr(json['created_at']),
     );
   }
 }
