@@ -495,4 +495,62 @@ void main() {
       lang.close();
     },
   );
+
+  test(
+    '6-digit and legacy 7-char raffle codes and raffle-at-checkout hint work',
+    () {
+      final winnerNew = RaffleWinner.fromJson({
+        'place': 1,
+        'code': '482915',
+        'member_id': 7,
+        'name': 'Нилуфар',
+        'phone': '+992901112233',
+      });
+      final winnerLegacy = RaffleWinner.fromJson({
+        'place': 2,
+        'code': '7KQ4MZP',
+        'member_id': 8,
+        'name': 'Али',
+        'phone': '+992901112244',
+      });
+      expect(winnerNew.code, '482915');
+      expect(winnerLegacy.code, '7KQ4MZP');
+
+      final rowNew = RaffleCodeRow.fromJson({
+        'id': 1,
+        'code': '482915',
+        'state': 'active',
+        'created_at': '2026-11-30T05:00:00Z',
+        'member_id': 7,
+        'name': 'Нилуфар',
+        'phone': '+992901112233',
+      });
+      final rowLegacy = RaffleCodeRow.fromJson({
+        'id': 2,
+        'code': '7KQ4MZP',
+        'state': 'won',
+        'place': 1,
+        'created_at': '2026-11-20T05:00:00Z',
+        'member_id': 8,
+        'name': 'Али',
+        'phone': '+992901112244',
+      });
+      expect(rowNew.code, '482915');
+      expect(rowLegacy.code, '7KQ4MZP');
+
+      expect(parsePaykCode('482915')?.code, '482915');
+      expect(parsePaykCode('7KQ4MZP'), isNull);
+
+      const hint =
+          'Это промокод розыгрыша, а не код для кассы. Попросите клиента открыть «Код для кассы» в приложении';
+      final lang = LanguageCubit();
+      expect(lang.resolveMessage(hint), hint);
+      lang.setLanguage('tg');
+      expect(
+        lang.resolveMessage(hint),
+        'Ин промокоди бозӣ аст, на рамзи хазина. Аз муштарӣ хоҳиш кунед, ки «Рамзи хазина»-ро дар барнома кушояд',
+      );
+      lang.close();
+    },
+  );
 }
