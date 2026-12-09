@@ -5,6 +5,7 @@ import '../../../core/localization/language_cubit.dart';
 import '../../../core/theme/theme_extensions.dart';
 import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
+import 'loyalty_care_sections.dart';
 import 'loyalty_format.dart';
 
 /// Редактор параметров программы «ПАЙК» (включая welcome_bonus, keep_cashback,
@@ -494,6 +495,7 @@ class _LoyaltyConfigEditorSectionState
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
+                  onTap: () => showConfigDiffSheet(context, versionId: v.id),
                   title: Text(
                     '#${v.id} · ${v.effectiveFrom}${v.current ? ' ★' : ''}',
                   ),

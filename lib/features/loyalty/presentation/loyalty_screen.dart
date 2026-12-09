@@ -8,13 +8,17 @@ import '../../auth/bloc/auth_state.dart';
 import '../../auth/domain/app_access.dart';
 import '../../permissions/cubit/permissions_cubit.dart';
 import '../../permissions/domain/my_permissions.dart';
+import '../domain/loyalty_care_repository.dart';
 import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
+import '../domain/store_chat_repository.dart';
 import 'loyalty_claims.dart';
+import 'loyalty_doc_checks.dart';
 import 'loyalty_office.dart';
 import 'loyalty_pos_tab.dart';
 import 'loyalty_raffles.dart';
 import 'loyalty_size_offers.dart';
+import 'loyalty_store_chats.dart';
 
 class LoyaltyScreen extends StatefulWidget {
   const LoyaltyScreen({super.key});
@@ -28,6 +32,9 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
   String? _error;
   LoyaltyProgramState? _state;
   var _openClaims = 0;
+  var _chatUnread = 0;
+  var _openDocChecks = 0;
+  var _docChecksAllowed = false;
 
   @override
   void initState() {
@@ -49,6 +56,7 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
         _loading = false;
       });
       _loadOpenClaims();
+      _loadCareCounters();
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -71,6 +79,33 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
       setState(() => _openClaims = page.open);
     } catch (_) {}
   }
+
+  /// Вкладки «Чаты» и «Проверка документов»: счётчики и доступ.
+  Future<void> _loadCareCounters() async {
+    final StoreChatRepository chats;
+    final LoyaltyCareRepository care;
+    try {
+      chats = context.read<StoreChatRepository>();
+      care = context.read<LoyaltyCareRepository>();
+    } catch (_) {
+      return; // репозитории не подключены (тесты другого раздела)
+    }
+    try {
+      final access = await care.docCheckAccess();
+      if (mounted) {
+        setState(() {
+          _docChecksAllowed = access.allowed;
+          _openDocChecks = access.counts.open;
+        });
+      }
+    } catch (_) {}
+    try {
+      final unread = await chats.unread();
+      if (mounted) setState(() => _chatUnread = unread);
+    } catch (_) {}
+  }
+
+  String _counted(String label, int n) => n > 0 ? '$label ($n)' : label;
 
   @override
   Widget build(BuildContext context) {
@@ -136,6 +171,28 @@ class _LoyaltyScreenState extends State<LoyaltyScreen> {
             canPurchases: canPurchases,
           ),
         ),
+        _Tab(
+          _counted(language.translate('loyalty_tab_chats'), _chatUnread),
+          LoyaltyStoreChatsTab(
+            canAct: canManage,
+            onUnreadChanged: (n) {
+              if (mounted && _chatUnread != n) {
+                setState(() => _chatUnread = n);
+              }
+            },
+          ),
+        ),
+        if (_docChecksAllowed)
+          _Tab(
+            _counted(language.translate('loyalty_tab_docs'), _openDocChecks),
+            LoyaltyDocChecksTab(
+              onOpenCountChanged: (n) {
+                if (mounted && _openDocChecks != n) {
+                  setState(() => _openDocChecks = n);
+                }
+              },
+            ),
+          ),
         _Tab(
           language.translate('loyalty_tab_birthdays'),
           const LoyaltyBirthdaysTab(),

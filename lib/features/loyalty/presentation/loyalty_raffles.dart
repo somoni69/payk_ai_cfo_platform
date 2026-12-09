@@ -9,6 +9,7 @@ import '../../../core/localization/locale_number_format.dart';
 import '../../../core/theme/theme_extensions.dart';
 import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
+import 'loyalty_care_sections.dart';
 import 'loyalty_format.dart';
 
 class LoyaltyRafflesTab extends StatefulWidget {
@@ -85,10 +86,21 @@ class _LoyaltyRafflesTabState extends State<LoyaltyRafflesTab> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
         children: [
           if (widget.canEdit) ...[
-            ElevatedButton.icon(
-              onPressed: () => _openForm(),
-              icon: const Icon(TablerIcons.trophy, size: 18),
-              label: Text(language.translate('loyalty_raffle_new')),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                ElevatedButton.icon(
+                  onPressed: () => _openForm(),
+                  icon: const Icon(TablerIcons.trophy, size: 18),
+                  label: Text(language.translate('loyalty_raffle_new')),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => showRaffleStaffSheet(context),
+                  icon: const Icon(TablerIcons.users, size: 18),
+                  label: Text(language.translate('loyalty_raffle_staff')),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
           ],
@@ -586,6 +598,24 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
                             language.translate('loyalty_raffle_draw'),
                           ),
                         ),
+                      if (raffle.state != 'upcoming')
+                        OutlinedButton(
+                          onPressed: _busy
+                              ? null
+                              : () async {
+                                  final applied = await showRaffleBackfillSheet(
+                                    context,
+                                    raffle.id,
+                                  );
+                                  if (applied && mounted) {
+                                    _changed = true;
+                                    await _load();
+                                  }
+                                },
+                          child: Text(
+                            language.translate('loyalty_raffle_backfill'),
+                          ),
+                        ),
                       if (!raffle.hasCodes)
                         TextButton(
                           onPressed: _busy ? null : _delete,
@@ -604,11 +634,15 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
                     style: text.bodySans.copyWith(fontWeight: FontWeight.w600),
                   ),
                   for (final w in detail.winners)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(child: Text('${w.place}')),
-                      title: Text('${w.name} · ${w.code}'),
-                      subtitle: Text(w.phone),
+                    RaffleWinnerCard(
+                      key: ValueKey('winner-${w.id ?? w.place}'),
+                      raffleId: raffle.id,
+                      winner: w,
+                      canEdit: widget.canEdit,
+                      onChanged: (next) => setState(() {
+                        _detail = next;
+                        _changed = true;
+                      }),
                     ),
                 ],
                 if (_error != null) ...[
@@ -619,6 +653,16 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
                   ),
                 ],
                 const Divider(height: 24),
+                if (raffle.hasCodes)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () =>
+                          showRaffleIssuesSheet(context, raffle.id),
+                      icon: const Icon(TablerIcons.receipt, size: 18),
+                      label: Text(language.translate('loyalty_raffle_issues')),
+                    ),
+                  ),
                 Text(
                   language.translate('loyalty_raffle_codes_title'),
                   style: text.bodySans.copyWith(fontWeight: FontWeight.w600),

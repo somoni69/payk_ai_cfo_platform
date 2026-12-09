@@ -557,21 +557,52 @@ class RaffleWinner {
     required this.memberId,
     required this.name,
     required this.phone,
+    this.id,
+    this.status = 'confirmed',
+    this.reason,
+    this.decidedAt,
+    this.isStaff = false,
+    this.staffRelative = false,
+    this.bills = const [],
   });
 
+  /// null — розыгрыш до проверки победителей.
+  final int? id;
   final int place;
+
+  /// check | confirmed | rejected.
+  final String status;
+  final String? reason;
+  final String? decidedAt;
   final String code;
   final int memberId;
   final String name;
   final String phone;
+  final bool isStaff;
+  final bool staffRelative;
+  final List<RaffleWinnerBill> bills;
+
+  bool get needsCheck => id != null && status == 'check';
 
   factory RaffleWinner.fromJson(Map<String, dynamic> json) {
+    final status = '${json['status'] ?? 'confirmed'}';
     return RaffleWinner(
+      id: _optInt(json['id']),
       place: jsonInt(json['place']),
+      status: const ['check', 'confirmed', 'rejected'].contains(status)
+          ? status
+          : 'confirmed',
+      reason: _optStr(json['reason']),
+      decidedAt: _optStr(json['decided_at']),
       code: '${json['code'] ?? ''}',
       memberId: jsonInt(json['member_id']),
       name: '${json['name'] ?? ''}',
       phone: '${json['phone'] ?? ''}',
+      isStaff: json['is_staff'] == true,
+      staffRelative: json['staff_relative'] == true,
+      bills: [
+        for (final m in _mapList(json['bills'])) RaffleWinnerBill.fromJson(m),
+      ],
     );
   }
 }

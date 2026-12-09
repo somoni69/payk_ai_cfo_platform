@@ -9,7 +9,10 @@ import '../../../core/localization/locale_number_format.dart';
 import '../../../core/theme/theme_extensions.dart';
 import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
+import 'loyalty_birthdays_calendar.dart';
+import 'loyalty_care_sections.dart';
 import 'loyalty_format.dart';
+import 'loyalty_gifts.dart';
 import 'loyalty_member_sheet.dart';
 import 'loyalty_onec.dart';
 import 'loyalty_settings_config.dart';
@@ -734,6 +737,7 @@ class LoyaltyBirthdaysTab extends StatefulWidget {
 }
 
 class _LoyaltyBirthdaysTabState extends State<LoyaltyBirthdaysTab> {
+  var _view = 'list';
   var _days = 30;
   String? _format;
   var _loading = true;
@@ -776,50 +780,69 @@ class _LoyaltyBirthdaysTabState extends State<LoyaltyBirthdaysTab> {
       children: [
         Wrap(
           spacing: 8,
-          runSpacing: 4,
           children: [
-            for (final days in const [7, 14, 30])
+            for (final v in const ['list', 'calendar', 'gifts'])
               ChoiceChip(
-                label: Text(
-                  language.translate('loyalty_days', params: {'n': days}),
-                ),
-                selected: _days == days,
-                onSelected: (_) {
-                  setState(() => _days = days);
-                  _load();
-                },
-              ),
-            for (final fmt in kLoyaltyFormats)
-              FilterChip(
-                label: Text(loyaltyFormatLabel(language, fmt)),
-                selected: _format == fmt,
-                onSelected: (selected) {
-                  setState(() => _format = selected ? fmt : null);
-                  _load();
-                },
+                label: Text(language.translate('loyalty_bd_view_$v')),
+                selected: _view == v,
+                onSelected: (_) => setState(() => _view = v),
               ),
           ],
         ),
-        const SizedBox(height: 12),
-        if (_loading)
-          const Center(child: CircularProgressIndicator())
-        else if (_error != null)
-          Text(language.resolveMessage(_error!))
-        else if (_rows.isEmpty)
-          Text(language.translate('loyalty_birthdays_empty'))
-        else
-          for (final row in _rows)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(row.name),
-              subtitle: Text(
-                [
-                  '${row.dayMonth} · ${row.phone} · ${loyaltyStatusLabel(language, row.status)}',
-                  if (row.favGroups.isNotEmpty) row.favGroups.join(', '),
-                ].join('\n'),
+        const SizedBox(height: 8),
+        if (_view == 'gifts')
+          const PersonalGiftsReportSection()
+        else ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              if (_view == 'list')
+                for (final days in const [7, 14, 30])
+                  ChoiceChip(
+                    label: Text(
+                      language.translate('loyalty_days', params: {'n': days}),
+                    ),
+                    selected: _days == days,
+                    onSelected: (_) {
+                      setState(() => _days = days);
+                      _load();
+                    },
+                  ),
+              for (final fmt in kLoyaltyFormats)
+                FilterChip(
+                  label: Text(loyaltyFormatLabel(language, fmt)),
+                  selected: _format == fmt,
+                  onSelected: (selected) {
+                    setState(() => _format = selected ? fmt : null);
+                    _load();
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_view == 'calendar')
+            BirthdaysCalendarSection(format: _format)
+          else if (_loading)
+            const Center(child: CircularProgressIndicator())
+          else if (_error != null)
+            Text(language.resolveMessage(_error!))
+          else if (_rows.isEmpty)
+            Text(language.translate('loyalty_birthdays_empty'))
+          else
+            for (final row in _rows)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(row.name),
+                subtitle: Text(
+                  [
+                    '${row.dayMonth} · ${row.phone} · ${loyaltyStatusLabel(language, row.status)}',
+                    if (row.favGroups.isNotEmpty) row.favGroups.join(', '),
+                  ].join('\n'),
+                ),
+                trailing: Text(_when(language, row.daysUntil)),
               ),
-              trailing: Text(_when(language, row.daysUntil)),
-            ),
+        ],
       ],
     );
   }
@@ -932,10 +955,17 @@ class _LoyaltyMessagesTabState extends State<LoyaltyMessagesTab> {
                 selected: _view == 'templates',
                 onSelected: (_) => setState(() => _view = 'templates'),
               ),
+              ChoiceChip(
+                label: Text(language.translate('loyalty_forecast_tab')),
+                selected: _view == 'forecast',
+                onSelected: (_) => setState(() => _view = 'forecast'),
+              ),
             ],
           ),
           const SizedBox(height: 8),
-          if (_view == 'templates')
+          if (_view == 'forecast')
+            const LoyaltyForecastSection()
+          else if (_view == 'templates')
             LoyaltyTemplatesSection(canEdit: widget.canEdit)
           else if (_view == 'broadcasts') ...[
             if (_broadcasts.isEmpty)

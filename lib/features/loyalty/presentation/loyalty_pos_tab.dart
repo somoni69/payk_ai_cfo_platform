@@ -13,6 +13,7 @@ import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
 import '../domain/loyalty_sizes.dart';
 import 'loyalty_format.dart';
+import 'loyalty_gifts.dart';
 import 'loyalty_size_offers.dart';
 
 class LoyaltyPosTab extends StatefulWidget {
@@ -163,6 +164,15 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab>
       }
     });
     _watch(preview);
+  }
+
+  /// Расчёт после выдачи подарка: клиент тот же, деньги не менялись.
+  void _replacePreview(LoyaltyPreview preview) {
+    final pos = _pos;
+    if (!mounted || pos == null) return;
+    setState(
+      () => _pos = LoyaltyPosState(preview: preview, member: pos.member),
+    );
   }
 
   Future<void> _refresh() async {
@@ -382,6 +392,20 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab>
                 ),
               );
             },
+          ),
+          PersonalGiftPosBlock(
+            key: ValueKey('pgift-${_pos!.preview.id}'),
+            preview: _pos!.preview,
+            onPreview: _replacePreview,
+          ),
+          // Всегда в дереве: после «Выдать торт» подарка в расчёте нет,
+          // а плашка «выдан» с отменой должна остаться.
+          LoyaltyGiftPosBlock(
+            key: ValueKey('gift-${_pos!.preview.id}'),
+            preview: _pos!.preview,
+            posSystem: _terminal?.posSystem ?? '1c',
+            onState: (next) => _accept(next, pricedNow: true),
+            onPreview: _replacePreview,
           ),
           const SizedBox(height: 8),
           TextField(
