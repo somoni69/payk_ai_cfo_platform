@@ -53,6 +53,10 @@ class _CashPosViewState extends State<CashPosView> {
   var _isCashier = false;
   var _isPosAdmin = false;
 
+  /// Сервер сказал, нужен ли этому пользователю код (`/cash/pos/permit`);
+  /// null — ответа нет, решаем по роли.
+  bool? _needsPin;
+
   // Интеграция с программой лояльности «ПАЙК»
   PosLoyaltyLink? _loyaltyLink;
   final _paykCodeController = TextEditingController();
@@ -68,7 +72,7 @@ class _CashPosViewState extends State<CashPosView> {
   var _paykPollInFlight = false;
   LoyaltyRepository? _loyaltyRepo;
 
-  bool get _pinNeeded => _isCashier && _pinSet;
+  bool get _pinNeeded => (_needsPin ?? _isCashier) && _pinSet;
 
   @override
   void initState() {
@@ -399,6 +403,19 @@ class _CashPosViewState extends State<CashPosView> {
   Future<void> _loadPinStatus() async {
     final auth = context.read<AuthBloc>().state;
     if (auth is! AuthAuthenticated) return;
+    final repo = context.read<CashRepository>();
+    try {
+      final permit = await repo.getPosPermit();
+      if (!mounted) return;
+      setState(() {
+        _needsPin = permit.needsPin;
+        _pinSet = permit.pinSet;
+      });
+    } catch (e, st) {
+      // Старый сервер без /permit — остаётся проверка по роли.
+      AppErrorReporter.reportOptional(e, st, context: 'cash_pos_permit');
+    }
+    if (!mounted) return;
     final isCashier = auth.role == UserRole.cashier;
     final isAdmin =
         auth.role == UserRole.owner || auth.role == UserRole.director;

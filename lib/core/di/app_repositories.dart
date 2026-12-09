@@ -23,7 +23,11 @@ import '../../features/dashboard/data/api_finance_repository.dart';
 import '../../features/dashboard/domain/finance_repository.dart';
 import '../../features/fin_ops/data/api_fin_ops_repository.dart';
 import '../../features/fin_ops/domain/fin_ops_repository.dart';
+import '../../features/greetings/data/api_greetings_repository.dart';
+import '../../features/greetings/domain/greetings_repository.dart';
 import '../../features/hr/data/api_hr_repository.dart';
+import '../../features/jobs/data/api_jobs_repository.dart';
+import '../../features/jobs/domain/jobs_repository.dart';
 import '../../features/hr/domain/hr_repository.dart';
 import '../../features/integrations/data/api_integrations_repository.dart';
 import '../../features/integrations/domain/integrations_repository.dart';
@@ -129,6 +133,13 @@ abstract final class AppRepositories {
     ),
     RepositoryProvider<PosDocumentsRepository>(
       create: (_) => ApiPosDocumentsRepository(),
+    ),
+    RepositoryProvider<JobsRepository>(create: (_) => ApiJobsRepository()),
+    RepositoryProvider<NetworkJobsRepository>(
+      create: (_) => ApiNetworkJobsRepository(),
+    ),
+    RepositoryProvider<GreetingsRepository>(
+      create: (_) => ApiGreetingsRepository(),
     ),
   ];
 

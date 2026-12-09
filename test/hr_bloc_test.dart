@@ -1,11 +1,68 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:payk_ai_cfo_platform/features/hr/bloc/hr_bloc.dart';
+import 'package:payk_ai_cfo_platform/features/hr/data/api_hr_repository.dart';
 import 'package:payk_ai_cfo_platform/features/hr/bloc/hr_event.dart';
 import 'package:payk_ai_cfo_platform/features/hr/bloc/hr_state.dart';
 import 'package:payk_ai_cfo_platform/features/hr/domain/hr_models.dart';
 import 'package:payk_ai_cfo_platform/features/hr/domain/hr_repository.dart';
 
 class MockHrRepository implements HrRepository {
+  List<Candidate> candidates = [];
+  bool closeHint = false;
+  final calls = <String>[];
+
+  Candidate _withStage(String id, String stage, {DateTime? interviewAt}) {
+    final c = candidates.firstWhere((c) => c.id == id);
+    return Candidate(
+      id: c.id,
+      fullName: c.fullName,
+      vacancy: c.vacancy,
+      stage: stage,
+      createdAt: c.createdAt,
+      interviewAt: interviewAt ?? c.interviewAt,
+      bonusState: c.bonusState,
+    );
+  }
+
+  @override
+  Future<Candidate> scheduleInterview(
+    String id, {
+    required DateTime at,
+    String? address,
+  }) async {
+    calls.add('interview:$id:${address ?? ''}');
+    return _withStage(id, 'interview', interviewAt: at);
+  }
+
+  @override
+  Future<({Candidate candidate, bool closeHint})> hireCandidate(
+    String id,
+  ) async {
+    calls.add('hire:$id');
+    return (candidate: _withStage(id, 'hired'), closeHint: closeHint);
+  }
+
+  @override
+  Future<Candidate> unhireCandidate(String id) async {
+    calls.add('unhire:$id');
+    return _withStage(id, 'interview');
+  }
+
+  @override
+  Future<String> decideCandidateBonus(
+    String id, {
+    required String kind,
+    required bool works,
+  }) async {
+    calls.add('bonus:$id:$kind:$works');
+    return works ? 'paid' : 'refused';
+  }
+
+  @override
+  Future<void> deleteEvaluation(String id) async {
+    calls.add('delete-eval:$id');
+  }
+
   List<Employee> employees = [];
   List<KpiAlert> kpiAlerts = [];
   List<KpiRecord> kpis = [];
@@ -274,7 +331,7 @@ class MockHrRepository implements HrRepository {
 
   @override
   Future<List<Candidate>> getCandidates({bool forceRefresh = false}) async =>
-      const [];
+      candidates;
 
   @override
   Future<Candidate> createCandidate({
@@ -570,6 +627,96 @@ void main() {
       expect(record.baseAmount, 1800.0);
       expect(record.deductions, 100.0);
       expect(record.totalAmount, 1900.0); // 1800 + 200 (mock bonus) - 100
+    });
+  });
+
+  group('HrBloc candidate actions', () {
+    late MockHrRepository repository;
+    late HrBloc bloc;
+
+    setUp(() async {
+      repository = MockHrRepository()
+        ..candidates = [
+          Candidate(
+            id: '7',
+            fullName: 'Али Р.',
+            vacancy: 'Кассир',
+            stage: 'interview',
+            createdAt: DateTime(2026, 12, 1),
+            bonusState: 'ask_hr',
+          ),
+        ];
+      bloc = HrBloc(repository);
+      bloc.add(const LoadHrData('2026-12'));
+      await bloc.stream.firstWhere((s) => s is HrLoaded);
+      bloc.add(const LoadHrSection(HrSection.recruitment));
+      await bloc.stream.firstWhere((s) => s is HrLoaded && s.candidatesLoaded);
+    });
+
+    tearDown(() => bloc.close());
+
+    Future<HrLoaded> next() async =>
+        await bloc.stream.firstWhere(
+              (s) => s is HrLoaded && s.successMessage != null,
+            )
+            as HrLoaded;
+
+    test(
+      'hire replaces the candidate and hints to close the vacancy',
+      () async {
+        repository.closeHint = true;
+        bloc.add(const HireCandidateRequested('7'));
+        final state = await next();
+        expect(state.candidates.single.stage, 'hired');
+        expect(state.successMessage, 'hrcard_toast_closeHint');
+        expect(repository.calls, ['hire:7']);
+      },
+    );
+
+    test('interview, bonus and unhire update the board', () async {
+      final at = DateTime(2026, 12, 10, 15);
+      bloc.add(
+        ScheduleInterviewRequested(id: '7', at: at, address: 'Рудаки 1'),
+      );
+      var state = await next();
+      expect(state.candidates.single.interviewAt, at);
+      expect(state.successMessage, 'hrcard_toast_interview');
+
+      bloc.add(
+        const DecideCandidateBonusRequested(
+          id: '7',
+          kind: 'candidate',
+          works: true,
+        ),
+      );
+      state =
+          await bloc.stream.firstWhere(
+                (s) =>
+                    s is HrLoaded &&
+                    s.successMessage == 'hrcard_toast_bonusPaid',
+              )
+              as HrLoaded;
+      expect(state.candidates.single.bonusState, 'paid');
+
+      bloc.add(const UnhireCandidateRequested('7'));
+      state =
+          await bloc.stream.firstWhere(
+                (s) =>
+                    s is HrLoaded && s.successMessage == 'hrcard_toast_unhire',
+              )
+              as HrLoaded;
+      expect(repository.calls, [
+        'interview:7:Рудаки 1',
+        'bonus:7:candidate:true',
+        'unhire:7',
+      ]);
+    });
+
+    test('interview time is sent as Dushanbe wall time without zone', () {
+      expect(
+        formatInterviewAt(DateTime(2026, 12, 10, 9, 5)),
+        '2026-12-10T09:05',
+      );
     });
   });
 }

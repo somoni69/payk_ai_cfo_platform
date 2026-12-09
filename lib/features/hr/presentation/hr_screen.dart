@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -26,6 +27,7 @@ import '../../../features/hr/bloc/hr_event.dart';
 import '../../../features/hr/bloc/hr_state.dart';
 import '../../../features/hr/domain/hr_models.dart';
 import '../../../features/hr/domain/hr_repository.dart';
+import '../../../presentation/widgets/confirm_dialog.dart';
 import '../../../presentation/widgets/expansible_widget.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
 import '../../../presentation/widgets/ledger_fab.dart';
@@ -1138,6 +1140,13 @@ class _HrSectionScreenState extends State<HrSectionScreen>
               icon: const Icon(TablerIcons.refresh, size: 20),
               tooltip: locale.translate('hr_sync_iiko'),
               onPressed: () => _showSyncIikoDialog(context),
+            ),
+          if (widget.section == HrNavSection.recruitment)
+            TextButton.icon(
+              key: const ValueKey('hr-open-jobs'),
+              icon: const Icon(TablerIcons.briefcase, size: 18),
+              label: Text(locale.translate('jobs_owner_title')),
+              onPressed: () => context.push('/hr/jobs'),
             ),
           if (widget.section == HrNavSection.movement)
             IconButton(

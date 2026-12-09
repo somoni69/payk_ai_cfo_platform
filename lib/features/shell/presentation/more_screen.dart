@@ -533,7 +533,21 @@ class _MoreScreenState extends State<MoreScreen> {
           titleKey: 'modules_title',
           route: '/modules',
         );
+        final jobsOwnerTile = (
+          capability: AppCapability.network,
+          icon: TablerIcons.briefcase,
+          titleKey: 'jobs_owner_title',
+          route: '/jobs-owner',
+        );
+        final greetingsTile = (
+          capability: AppCapability.network,
+          icon: TablerIcons.gift,
+          titleKey: 'greetings_title',
+          route: '/greetings',
+        );
         if (ownerAtRoot) {
+          allowedModules.add(jobsOwnerTile);
+          allowedModules.add(greetingsTile);
           allowedModules.add(leadsTile);
           allowedModules.add((
             capability: AppCapability.network,
@@ -551,6 +565,8 @@ class _MoreScreenState extends State<MoreScreen> {
             networkIndex < 0 ? allowedModules.length : networkIndex + 1,
             modulesTile,
           );
+          allowedModules.add(jobsOwnerTile);
+          allowedModules.add(greetingsTile);
           allowedModules.insert(
             networkIndex < 0 ? allowedModules.length : networkIndex + 1,
             (
@@ -634,6 +650,8 @@ class _MoreScreenState extends State<MoreScreen> {
     return switch (route) {
       '/leads' => 'leads_description',
       '/showcase' => 'showcase_description',
+      '/jobs-owner' => 'jobs_owner_subtitle',
+      '/greetings' => 'greetings_subtitle',
       '/modules' => 'modules_description',
       _ => 'network_description',
     };

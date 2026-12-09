@@ -333,6 +333,14 @@ class MockMarketingTestRepository implements MarketingRepository {
       ),
     ];
   }
+
+  @override
+  Future<MarketingCampaignAi> getAiCampaign(String campaignId) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<List<MarketingMediaAsset>> getConceptMedia(String conceptId) async =>
+      const [];
 }
 
 void main() {

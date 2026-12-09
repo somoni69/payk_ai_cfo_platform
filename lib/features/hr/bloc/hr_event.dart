@@ -287,3 +287,62 @@ class RestoreEmployeeRequested extends HrEvent {
 class SyncIikoEmployeesRequested extends HrEvent {
   const SyncIikoEmployeesRequested();
 }
+
+/// Пригласить кандидата на собеседование (время по Душанбе).
+class ScheduleInterviewRequested extends HrEvent {
+  final String id;
+  final DateTime at;
+  final String? address;
+
+  const ScheduleInterviewRequested({
+    required this.id,
+    required this.at,
+    this.address,
+  });
+
+  @override
+  List<Object?> get props => [id, at, address];
+}
+
+class HireCandidateRequested extends HrEvent {
+  final String id;
+
+  const HireCandidateRequested(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}
+
+class UnhireCandidateRequested extends HrEvent {
+  final String id;
+
+  const UnhireCandidateRequested(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}
+
+/// Бонус за найм: kind = candidate | referrer.
+class DecideCandidateBonusRequested extends HrEvent {
+  final String id;
+  final String kind;
+  final bool works;
+
+  const DecideCandidateBonusRequested({
+    required this.id,
+    required this.kind,
+    required this.works,
+  });
+
+  @override
+  List<Object?> get props => [id, kind, works];
+}
+
+class DeleteEvaluationRequested extends HrEvent {
+  final String id;
+
+  const DeleteEvaluationRequested(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}

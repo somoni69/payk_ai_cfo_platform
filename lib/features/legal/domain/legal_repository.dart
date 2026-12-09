@@ -54,6 +54,8 @@ abstract class LegalRepository {
   Future<void> deleteTemplate(String id);
 
   Future<List<int>> exportGeneratedContract(String contractId);
+
+  Future<void> deleteDeadline(String deadlineId);
 }
 
 abstract interface class CancellableLegalRepository {

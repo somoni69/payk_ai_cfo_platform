@@ -80,6 +80,10 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
       transformer: restartable(),
     );
     on<RefreshPublicationStatsRequested>(_onRefreshPublicationStatsRequested);
+    on<RefreshAiStudioCampaignRequested>(
+      _onRefreshAiStudioCampaignRequested,
+      transformer: restartable(),
+    );
   }
 
   final MarketingRepository _repository;
@@ -632,6 +636,26 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
             e,
             fallback: 'marketing_err_revise_concept',
           ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _onRefreshAiStudioCampaignRequested(
+    RefreshAiStudioCampaignRequested event,
+    Emitter<MarketingState> emit,
+  ) async {
+    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    try {
+      final campaign = await _repository.getAiCampaign(event.campaignId);
+      if (emit.isDone) return;
+      emit(state.copyWith(isStudioLoading: false, currentAiCampaign: campaign));
+    } catch (e) {
+      if (_isCancelled(e) || emit.isDone) return;
+      emit(
+        state.copyWith(
+          isStudioLoading: false,
+          errorMessage: userFacingError(e, fallback: ErrorKeys.loadFailed),
         ),
       );
     }

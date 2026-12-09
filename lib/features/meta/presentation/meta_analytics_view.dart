@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_number_format.dart';
@@ -8,6 +9,7 @@ import '../../../core/theme/theme_extensions.dart';
 import '../domain/meta_models.dart';
 import '../domain/meta_repository.dart';
 import 'meta_funnel_view.dart';
+import 'meta_stage_goal_sheets.dart';
 
 /// Chat analytics: leads, conversion, sources, managers, reply speed.
 class MetaAnalyticsView extends StatefulWidget {
@@ -182,6 +184,18 @@ class _MetaAnalyticsViewState extends State<MetaAnalyticsView> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     children: [
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          key: const ValueKey('meta-goals-open'),
+                          onPressed: () => showMetaGoalsSheet(
+                            context,
+                            context.read<MetaRepository>(),
+                          ),
+                          icon: const Icon(TablerIcons.target, size: 18),
+                          label: Text(language.translate('meta_goals_title')),
+                        ),
+                      ),
                       _kpiGrid(context, language, data.totals),
                       const SizedBox(height: 12),
                       _section(

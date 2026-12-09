@@ -225,6 +225,9 @@ class MockCashTestRepository implements CashRepository {
   @override
   Future<PosEditsPage> getPosEdits({int page = 1, int size = 50}) async =>
       const PosEditsPage();
+
+  @override
+  Future<PosPermit> getPosPermit() async => const PosPermit();
 }
 
 void main() {

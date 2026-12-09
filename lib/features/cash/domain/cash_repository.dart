@@ -356,6 +356,9 @@ abstract interface class CashRepository {
 
   /// История правок чека. Сервер отдаёт только владельцу и директору.
   Future<PosEditsPage> getPosEdits({int page = 1, int size = 50});
+
+  /// Нужен ли этому пользователю код для правок кассы и задан ли код.
+  Future<PosPermit> getPosPermit();
 }
 
 class PosCartLine {
@@ -413,6 +416,20 @@ class PosEditAction {
       ],
     };
   }
+}
+
+/// Разрешение кассы (`GET /cash/pos/permit`).
+class PosPermit {
+  /// Этому пользователю нужен код для возврата, скидки, списания…
+  final bool needsPin;
+
+  /// Код в магазине задан (иначе эти действия кассиру недоступны).
+  final bool pinSet;
+
+  const PosPermit({this.needsPin = false, this.pinSet = false});
+
+  /// Действие требует кода, а кода нет — кассиру недоступно.
+  bool get blocked => needsPin && !pinSet;
 }
 
 class PosPinCheck {

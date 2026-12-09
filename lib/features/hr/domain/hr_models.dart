@@ -129,6 +129,14 @@ class Candidate {
   final String? note;
   final DateTime createdAt;
 
+  /// manual — ручная карточка, payk_app — отклик из приложения «ПАЙК».
+  final String source;
+  final DateTime? interviewAt;
+  final DateTime? hiredAt;
+
+  /// Бонус за найм: `ask_hr` — магазин должен подтвердить, что кандидат работает.
+  final String? bonusState;
+
   const Candidate({
     required this.id,
     required this.fullName,
@@ -138,7 +146,16 @@ class Candidate {
     required this.stage,
     this.note,
     required this.createdAt,
+    this.source = 'manual',
+    this.interviewAt,
+    this.hiredAt,
+    this.bonusState,
   });
+
+  bool get fromApp => source == 'payk_app';
+
+  /// Отменить приём можно, пока бонус не выплачен (как на вебе).
+  bool get canUnhire => stage == 'hired' && bonusState != 'paid';
 }
 
 /// Оценка 9-box (performance × potential).

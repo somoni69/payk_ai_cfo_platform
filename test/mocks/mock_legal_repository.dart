@@ -263,4 +263,7 @@ class MockLegalRepository implements LegalRepository {
   @override
   Future<List<int>> exportGeneratedContract(String contractId) async =>
       const [];
+
+  @override
+  Future<void> deleteDeadline(String deadlineId) async {}
 }

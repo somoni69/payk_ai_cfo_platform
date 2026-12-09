@@ -12,6 +12,8 @@ import '../bloc/marketing_bloc.dart';
 import '../bloc/marketing_event.dart';
 import '../bloc/marketing_state.dart';
 import '../domain/marketing_ai_models.dart';
+import '../domain/marketing_repository.dart';
+import 'marketing_concept_media_sheet.dart';
 
 /// Полноценный экран AI-Студии маркетинга (Grounded Enterprise Design System).
 class MarketingAiStudioScreen extends StatefulWidget {
@@ -283,13 +285,31 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
 
           // Active Campaign & Concepts Section
           if (state.currentAiCampaign != null) ...[
-            Text(
-              locale.translate('marketing_active_campaign_title'),
-              style: textStyles.h2Sans.copyWith(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: colors.textPrimary,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    locale.translate('marketing_active_campaign_title'),
+                    style: textStyles.h2Sans.copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  key: const ValueKey('marketing-campaign-refresh'),
+                  tooltip: locale.translate('marketing_campaign_refresh'),
+                  onPressed: state.isStudioLoading
+                      ? null
+                      : () => context.read<MarketingBloc>().add(
+                          RefreshAiStudioCampaignRequested(
+                            state.currentAiCampaign!.id,
+                          ),
+                        ),
+                  icon: const Icon(TablerIcons.refresh, size: 18),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             _buildCampaignSummaryCard(context, state.currentAiCampaign!),
@@ -571,6 +591,18 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
+              TextButton(
+                key: ValueKey('concept-media-${concept.id}'),
+                onPressed: () => showConceptMediaSheet(
+                  context,
+                  context.read<MarketingRepository>(),
+                  concept,
+                ),
+                child: Text(
+                  locale.translate('marketing_concept_media_history'),
+                ),
+              ),
+              const SizedBox(width: 4),
               OutlinedButton(
                 onPressed: () => _openReviseModal(context, campaignId, concept),
                 child: Text(locale.translate('marketing_concept_revise')),

@@ -146,3 +146,12 @@ class ExportGeneratedContractRequested extends LegalEvent {
   @override
   List<Object?> get props => [contractId];
 }
+
+class DeleteDeadlineRequested extends LegalEvent {
+  final String id;
+
+  const DeleteDeadlineRequested(this.id);
+
+  @override
+  List<Object?> get props => [id];
+}

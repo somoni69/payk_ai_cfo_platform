@@ -122,6 +122,29 @@ abstract class HrRepository {
 
   Future<void> deleteCandidate(String id);
 
+  /// Пригласить на собеседование: время по Душанбе, адрес — по умолчанию вакансии.
+  Future<Candidate> scheduleInterview(
+    String id, {
+    required DateTime at,
+    String? address,
+  });
+
+  /// Принять: создаёт сотрудника. closeHint — все места вакансии заняты.
+  Future<({Candidate candidate, bool closeHint})> hireCandidate(String id);
+
+  /// Отменить приём: кандидат вернётся в «Собеседование».
+  Future<Candidate> unhireCandidate(String id);
+
+  /// Бонус за найм: kind = candidate | referrer; works — кандидат работает.
+  /// Возвращает новое состояние бонуса (paid, refused…).
+  Future<String> decideCandidateBonus(
+    String id, {
+    required String kind,
+    required bool works,
+  });
+
+  Future<void> deleteEvaluation(String id);
+
   Future<List<HrEvaluation>> getEvaluations({
     String? period,
     bool forceRefresh = false,

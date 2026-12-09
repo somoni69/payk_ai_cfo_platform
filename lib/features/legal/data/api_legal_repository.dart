@@ -413,4 +413,19 @@ class ApiLegalRepository
     _contractCancelToken = null;
     _lawyerCancelToken = null;
   }
+
+  @override
+  Future<void> deleteDeadline(String deadlineId) async {
+    try {
+      await _apiClient.dio.delete(
+        '/legal/deadlines/${_requirePositiveId(deadlineId, 'deadlineId')}',
+      );
+      _deadlinesCache.invalidate();
+    } catch (e) {
+      if (e is AppFailure) rethrow;
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
+    }
+  }
 }

@@ -83,6 +83,20 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       _onCreateEvaluation,
       transformer: sequential(),
     );
+    on<ScheduleInterviewRequested>(
+      _onScheduleInterview,
+      transformer: sequential(),
+    );
+    on<HireCandidateRequested>(_onHireCandidate, transformer: sequential());
+    on<UnhireCandidateRequested>(_onUnhireCandidate, transformer: sequential());
+    on<DecideCandidateBonusRequested>(
+      _onDecideCandidateBonus,
+      transformer: sequential(),
+    );
+    on<DeleteEvaluationRequested>(
+      _onDeleteEvaluation,
+      transformer: sequential(),
+    );
     on<CreateContractRequested>(_onCreateContract, transformer: sequential());
     on<DeleteContractRequested>(_onDeleteContract, transformer: sequential());
   }
@@ -656,6 +670,145 @@ class HrBloc extends Bloc<HrEvent, HrState> {
           ),
         );
       }
+    }
+  }
+
+  /// Замена кандидата в списке после действия + сообщение.
+  void _replaceCandidate(
+    Emitter<HrState> emit,
+    Candidate row,
+    String successMessage,
+  ) {
+    if (state is! HrLoaded) return;
+    final current = state as HrLoaded;
+    emit(
+      _latest(current).copyWith(
+        candidates: current.candidates
+            .map((c) => c.id == row.id ? row : c)
+            .toList(),
+        successMessage: successMessage,
+      ),
+    );
+  }
+
+  void _emitActionError(Emitter<HrState> emit, Object e) {
+    if (state is HrLoaded) {
+      emit(
+        (state as HrLoaded).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
+    }
+  }
+
+  Future<void> _onScheduleInterview(
+    ScheduleInterviewRequested event,
+    Emitter<HrState> emit,
+  ) async {
+    if (state is! HrLoaded) return;
+    try {
+      final row = await _repository.scheduleInterview(
+        event.id,
+        at: event.at,
+        address: event.address,
+      );
+      _replaceCandidate(emit, row, 'hrcard_toast_interview');
+    } catch (e) {
+      _emitActionError(emit, e);
+    }
+  }
+
+  Future<void> _onHireCandidate(
+    HireCandidateRequested event,
+    Emitter<HrState> emit,
+  ) async {
+    if (state is! HrLoaded) return;
+    try {
+      final result = await _repository.hireCandidate(event.id);
+      _replaceCandidate(
+        emit,
+        result.candidate,
+        result.closeHint ? 'hrcard_toast_closeHint' : 'hrcard_toast_hire',
+      );
+    } catch (e) {
+      _emitActionError(emit, e);
+    }
+  }
+
+  Future<void> _onUnhireCandidate(
+    UnhireCandidateRequested event,
+    Emitter<HrState> emit,
+  ) async {
+    if (state is! HrLoaded) return;
+    try {
+      final row = await _repository.unhireCandidate(event.id);
+      _replaceCandidate(emit, row, 'hrcard_toast_unhire');
+    } catch (e) {
+      _emitActionError(emit, e);
+    }
+  }
+
+  Future<void> _onDecideCandidateBonus(
+    DecideCandidateBonusRequested event,
+    Emitter<HrState> emit,
+  ) async {
+    if (state is! HrLoaded) return;
+    try {
+      final newState = await _repository.decideCandidateBonus(
+        event.id,
+        kind: event.kind,
+        works: event.works,
+      );
+      if (state is! HrLoaded) return;
+      final current = state as HrLoaded;
+      emit(
+        _latest(current).copyWith(
+          candidates: current.candidates.map((c) {
+            if (c.id != event.id || event.kind != 'candidate') return c;
+            return Candidate(
+              id: c.id,
+              fullName: c.fullName,
+              vacancy: c.vacancy,
+              phone: c.phone,
+              email: c.email,
+              stage: c.stage,
+              note: c.note,
+              createdAt: c.createdAt,
+              source: c.source,
+              interviewAt: c.interviewAt,
+              hiredAt: c.hiredAt,
+              bonusState: newState,
+            );
+          }).toList(),
+          successMessage: newState == 'paid'
+              ? 'hrcard_toast_bonusPaid'
+              : 'hrcard_toast_bonusDone',
+        ),
+      );
+    } catch (e) {
+      _emitActionError(emit, e);
+    }
+  }
+
+  Future<void> _onDeleteEvaluation(
+    DeleteEvaluationRequested event,
+    Emitter<HrState> emit,
+  ) async {
+    if (state is! HrLoaded) return;
+    try {
+      await _repository.deleteEvaluation(event.id);
+      if (state is! HrLoaded) return;
+      final current = state as HrLoaded;
+      emit(
+        _latest(current).copyWith(
+          evaluations: current.evaluations
+              .where((e) => e.id != event.id)
+              .toList(),
+          successMessage: 'hr_toast_evaluation_deleted',
+        ),
+      );
+    } catch (e) {
+      _emitActionError(emit, e);
     }
   }
 

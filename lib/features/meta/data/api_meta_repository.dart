@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 
+import '../../../core/network/api_error_detail.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/user_facing_error.dart';
 import '../domain/meta_models.dart';
@@ -632,6 +633,126 @@ class ApiMetaRepository implements MetaRepository {
         userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
+  }
+
+  Never _fail(Object e, String fallback) {
+    if (e is AppFailure) throw e;
+    throw repositoryFailure(e, fallback: fallback);
+  }
+
+  Map<int, int> _plans(Object? raw) {
+    final out = <int, int>{};
+    if (raw is Map) {
+      raw.forEach((key, value) {
+        final id = int.tryParse('$key');
+        final plan = value is num ? value.toInt() : int.tryParse('$value');
+        if (id != null && plan != null) out[id] = plan;
+      });
+    }
+    return out;
+  }
+
+  @override
+  Future<Map<int, int>> getGoals() async {
+    try {
+      final response = await _apiClient.dio.get<dynamic>(
+        '/meta/analytics/goals',
+      );
+      return _plans(response.data);
+    } catch (e) {
+      _fail(e, ErrorKeys.loadFailed);
+    }
+  }
+
+  @override
+  Future<Map<int, int>> saveGoals(Map<int, int> plans) async {
+    try {
+      final response = await _apiClient.dio.put<dynamic>(
+        '/meta/analytics/goals',
+        data: {
+          'plans': [
+            for (final e in plans.entries)
+              {'user_id': e.key, 'monthly_plan': e.value},
+          ],
+        },
+      );
+      return _plans(response.data);
+    } catch (e) {
+      _fail(e, ErrorKeys.saveFailed);
+    }
+  }
+
+  @override
+  Future<MetaStage> createStage({
+    required String name,
+    required String color,
+    String kind = 'normal',
+  }) async {
+    try {
+      final response = await _apiClient.dio.post<dynamic>(
+        '/meta/stages',
+        data: {'name': name, 'color': color, 'kind': kind},
+      );
+      return MetaStage.fromJson(
+        Map<String, dynamic>.from(response.data as Map),
+      );
+    } catch (e) {
+      _fail(e, ErrorKeys.saveFailed);
+    }
+  }
+
+  @override
+  Future<MetaStage> updateStage(
+    int id, {
+    String? name,
+    String? color,
+    String? kind,
+  }) async {
+    try {
+      final response = await _apiClient.dio.patch<dynamic>(
+        '/meta/stages/${_requireStageId(id)}',
+        data: {'name': ?name, 'color': ?color, 'kind': ?kind},
+      );
+      return MetaStage.fromJson(
+        Map<String, dynamic>.from(response.data as Map),
+      );
+    } catch (e) {
+      _fail(e, ErrorKeys.saveFailed);
+    }
+  }
+
+  @override
+  Future<void> deleteStage(int id) async {
+    try {
+      await _apiClient.dio.delete<dynamic>(
+        '/meta/stages/${_requireStageId(id)}',
+      );
+    } catch (e) {
+      _fail(e, ErrorKeys.saveFailed);
+    }
+  }
+
+  @override
+  Future<List<MetaStage>> reorderStages(List<int> ids) async {
+    try {
+      final response = await _apiClient.dio.put<dynamic>(
+        '/meta/stages/order',
+        data: {'ids': ids},
+      );
+      final raw = response.data;
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw.whereType<Map>())
+          MetaStage.fromJson(Map<String, dynamic>.from(item)),
+      ];
+    } catch (e) {
+      _fail(e, ErrorKeys.saveFailed);
+    }
+  }
+
+  int _requireStageId(int id) {
+    if (id <= 0) throw const RepositoryFailure(ErrorKeys.invalidId);
+    return id;
   }
 }
 
