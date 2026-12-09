@@ -1245,7 +1245,7 @@ class FinOpsSectionScreen extends StatelessWidget {
                           context.read<FinOpsBloc>().add(
                             UpdateTransferStatusRequested(
                               transferId: tr.id,
-                              status: 'received',
+                              status: 'receive',
                             ),
                           );
                         },

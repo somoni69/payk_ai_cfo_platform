@@ -40,4 +40,21 @@ void main() {
     expect(key, isA<String>());
     expect(key, isNotEmpty);
   });
+
+  for (final status in ['receive', 'received']) {
+    test('confirming a transfer ($status) posts to /receive', () async {
+      final adapter = _CaptureAdapter();
+      final dio = Dio(BaseOptions(baseUrl: 'https://example.test/api'))
+        ..httpClientAdapter = adapter;
+      final repository = ApiFinOpsRepository(dio: dio);
+
+      await repository.updateTransferStatus(transferId: '7', status: status);
+
+      expect(adapter.lastOptions?.method, 'POST');
+      expect(
+        adapter.lastOptions?.path,
+        '/finance-ops/store-transfers/7/receive',
+      );
+    });
+  }
 }

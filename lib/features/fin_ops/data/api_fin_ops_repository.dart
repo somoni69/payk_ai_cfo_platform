@@ -134,8 +134,15 @@ class ApiFinOpsRepository implements FinOpsRepository {
     required String transferId,
     required String status,
   }) => _write(() async {
+    // The backend exposes actions (`/receive`, `/cancel`), not status names:
+    // a status like "received" must map to its action or the call 404s.
+    final action = switch (status) {
+      'received' || 'receive' => 'receive',
+      'cancelled' || 'canceled' || 'cancel' => 'cancel',
+      _ => throw ArgumentError.value(status, 'status', ErrorKeys.validation),
+    };
     await _dio.post(
-      '/finance-ops/store-transfers/$transferId/$status',
+      '/finance-ops/store-transfers/$transferId/$action',
       options: _writeOptions(),
     );
   });
