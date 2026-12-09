@@ -2,6 +2,7 @@ import 'dart:collection';
 import 'package:dio/dio.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/network/api_error_detail.dart';
 import '../../../core/network/user_facing_error.dart';
 import '../../../core/network/expiring_request_cache.dart';
 import '../domain/hr_models.dart';
@@ -779,19 +780,10 @@ class ApiHrRepository implements HrRepository {
     try {
       final response = await _apiClient.dio.get('/hr/candidates');
       final list = response.data as List<dynamic>? ?? [];
-      return list.whereType<Map>().map((item) {
-        final map = Map<String, dynamic>.from(item);
-        return Candidate(
-          id: (map['id'] ?? '').toString(),
-          fullName: map['full_name']?.toString() ?? '',
-          vacancy: map['vacancy']?.toString() ?? '',
-          phone: map['phone']?.toString(),
-          email: map['email']?.toString(),
-          stage: map['stage']?.toString() ?? 'new',
-          note: map['note']?.toString(),
-          createdAt: _parseDate(map['created_at']) ?? DateTime.now(),
-        );
-      }).toList();
+      return list
+          .whereType<Map>()
+          .map((item) => _mapCandidate(Map<String, dynamic>.from(item)))
+          .toList();
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.loadFailed),
@@ -821,16 +813,12 @@ class ApiHrRepository implements HrRepository {
         },
       );
       final map = Map<String, dynamic>.from(response.data as Map);
-      return Candidate(
-        id: (map['id'] ?? '').toString(),
-        fullName: map['full_name']?.toString() ?? fullName,
-        vacancy: map['vacancy']?.toString() ?? vacancy,
-        phone: map['phone']?.toString(),
-        email: map['email']?.toString(),
-        stage: map['stage']?.toString() ?? stage,
-        note: map['note']?.toString(),
-        createdAt: _parseDate(map['created_at']) ?? DateTime.now(),
-      );
+      return _mapCandidate({
+        'full_name': fullName,
+        'vacancy': vacancy,
+        'stage': stage,
+        ...map,
+      });
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),
@@ -846,22 +834,95 @@ class ApiHrRepository implements HrRepository {
         data: {'stage': stage},
       );
       final map = Map<String, dynamic>.from(response.data as Map);
-      return Candidate(
-        id: (map['id'] ?? id).toString(),
-        fullName: map['full_name']?.toString() ?? '',
-        vacancy: map['vacancy']?.toString() ?? '',
-        phone: map['phone']?.toString(),
-        email: map['email']?.toString(),
-        stage: map['stage']?.toString() ?? stage,
-        note: map['note']?.toString(),
-        createdAt: _parseDate(map['created_at']) ?? DateTime.now(),
-      );
+      return _mapCandidate({'id': id, 'stage': stage, ...map});
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
+
+  Candidate _mapCandidate(Map<String, dynamic> map) => Candidate(
+    id: (map['id'] ?? '').toString(),
+    fullName: map['full_name']?.toString() ?? '',
+    vacancy: map['vacancy']?.toString() ?? '',
+    phone: map['phone']?.toString(),
+    email: map['email']?.toString(),
+    stage: map['stage']?.toString() ?? 'new',
+    note: map['note']?.toString(),
+    createdAt: _parseDate(map['created_at']) ?? DateTime.now(),
+    source: map['source']?.toString() ?? 'manual',
+    interviewAt: _parseDate(map['interview_at']),
+    hiredAt: _parseDate(map['hired_at']),
+    bonusState: map['bonus_state']?.toString(),
+  );
+
+  /// Ответ действий над кандидатом: карточка или ошибка с текстом сервера.
+  Future<T> _candidateAction<T>(Future<T> Function() action) async {
+    try {
+      return await action();
+    } catch (e) {
+      if (e is AppFailure) rethrow;
+      throw repositoryFailure(e, fallback: ErrorKeys.saveFailed);
+    }
+  }
+
+  @override
+  Future<Candidate> scheduleInterview(
+    String id, {
+    required DateTime at,
+    String? address,
+  }) => _candidateAction(() async {
+    final response = await _apiClient.dio.post(
+      '/hr/candidates/${_requirePositiveId(id, 'id')}/interview',
+      data: {'at': formatInterviewAt(at), 'address': address},
+    );
+    return _mapCandidate(Map<String, dynamic>.from(response.data as Map));
+  });
+
+  @override
+  Future<({Candidate candidate, bool closeHint})> hireCandidate(String id) =>
+      _candidateAction(() async {
+        final response = await _apiClient.dio.post(
+          '/hr/candidates/${_requirePositiveId(id, 'id')}/hire',
+        );
+        final map = Map<String, dynamic>.from(response.data as Map);
+        return (
+          candidate: _mapCandidate(map),
+          closeHint: map['close_hint'] == true,
+        );
+      });
+
+  @override
+  Future<Candidate> unhireCandidate(String id) => _candidateAction(() async {
+    final response = await _apiClient.dio.post(
+      '/hr/candidates/${_requirePositiveId(id, 'id')}/unhire',
+    );
+    return _mapCandidate(Map<String, dynamic>.from(response.data as Map));
+  });
+
+  @override
+  Future<String> decideCandidateBonus(
+    String id, {
+    required String kind,
+    required bool works,
+  }) => _candidateAction(() async {
+    final response = await _apiClient.dio.post(
+      '/hr/candidates/${_requirePositiveId(id, 'id')}/bonus',
+      data: {'kind': kind, 'works': works},
+    );
+    final map = response.data is Map
+        ? Map<String, dynamic>.from(response.data as Map)
+        : const <String, dynamic>{};
+    return map['state']?.toString() ?? '';
+  });
+
+  @override
+  Future<void> deleteEvaluation(String id) => _candidateAction(() async {
+    await _apiClient.dio.delete(
+      '/hr/evaluations/${_requirePositiveId(id, 'id')}',
+    );
+  });
 
   @override
   Future<void> deleteCandidate(String id) async {
@@ -1171,4 +1232,11 @@ class BoundedPeriodRequestCache<T> {
       cache.invalidate();
     }
   }
+}
+
+/// Время собеседования по Душанбе без зоны: «2026-12-10T15:00».
+String formatInterviewAt(DateTime at) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${at.year.toString().padLeft(4, '0')}-${two(at.month)}-${two(at.day)}'
+      'T${two(at.hour)}:${two(at.minute)}';
 }

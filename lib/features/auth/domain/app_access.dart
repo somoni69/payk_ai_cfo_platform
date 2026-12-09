@@ -198,7 +198,13 @@ abstract final class AppAccess {
 
   static bool _isOwnerOnly(String location) {
     final path = _screenPath(location);
-    const roots = ['/leads', '/modules', '/showcase'];
+    const roots = [
+      '/leads',
+      '/modules',
+      '/showcase',
+      '/jobs-owner',
+      '/greetings',
+    ];
     for (final root in roots) {
       if (path == root || path.startsWith('$root/')) return true;
     }
@@ -235,6 +241,10 @@ abstract final class AppAccess {
         path.startsWith('/modules/') ||
         path == '/showcase' ||
         path.startsWith('/showcase/') ||
+        path == '/jobs-owner' ||
+        path.startsWith('/jobs-owner/') ||
+        path == '/greetings' ||
+        path.startsWith('/greetings/') ||
         path == '/settings' ||
         path.startsWith('/settings/') ||
         path.startsWith('/more/');

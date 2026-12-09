@@ -666,4 +666,24 @@ class ApiWarehouseRepository implements WarehouseRepository {
       );
     }
   }
+
+  @override
+  Future<List<ExpiringBatch>> getExpiring({int days = 30}) async {
+    try {
+      final response = await _apiClient.dio.get<dynamic>(
+        '/warehouse/expiring',
+        queryParameters: {'days': days},
+      );
+      final raw = response.data;
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw.whereType<Map>())
+          ExpiringBatch.fromJson(Map<String, dynamic>.from(item)),
+      ];
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
+  }
 }

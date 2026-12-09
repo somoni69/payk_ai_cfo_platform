@@ -82,4 +82,7 @@ abstract class WarehouseRepository {
   /// Run expiry detectors now (`POST /warehouse/run-expiry-check`).
   /// Returns number of new alerts created.
   Future<int> runExpiryCheck();
+
+  /// Партии с истекающим сроком годности (за [days] дней) и уценка.
+  Future<List<ExpiringBatch>> getExpiring({int days = 30});
 }

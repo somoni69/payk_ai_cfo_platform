@@ -37,6 +37,7 @@ import '../../../presentation/widgets/ledger_segmented_control.dart';
 import '../../../presentation/widgets/ledger_shimmer.dart';
 import '../../../presentation/widgets/ledger_spotlight.dart';
 import '../../assistant/presentation/ledger_ai_assistant.dart';
+import 'warehouse_expiring_sheet.dart';
 
 class WarehouseScreen extends StatefulWidget {
   const WarehouseScreen({super.key});
@@ -361,6 +362,16 @@ class _WarehouseViewState extends State<WarehouseView> {
             actions: [
               if (_activeTab == _WarehouseHomeTab.products &&
                   loadedState != null) ...[
+                IconButton(
+                  key: const ValueKey('warehouse-expiring'),
+                  tooltip: localeCubit.translate('warehouse_expiring_title'),
+                  onPressed: () => showExpiringSheet(context),
+                  icon: Icon(
+                    TablerIcons.calendar_due,
+                    size: LedgerIconSize.lg,
+                    color: colors.textPrimary,
+                  ),
+                ),
                 IconButton(
                   tooltip: localeCubit.translate('warehouse_print_labels_btn'),
                   onPressed: () => _showPrintLabelsBottomSheet(

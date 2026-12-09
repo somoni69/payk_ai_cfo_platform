@@ -263,3 +263,13 @@ class RefreshPublicationStatsRequested extends MarketingEvent {
   @override
   List<Object?> get props => [publicationId];
 }
+
+/// Перечитать активную AI-кампанию с сервера (`GET /marketing/ai/campaigns/{id}`).
+class RefreshAiStudioCampaignRequested extends MarketingEvent {
+  final String campaignId;
+
+  const RefreshAiStudioCampaignRequested(this.campaignId);
+
+  @override
+  List<Object?> get props => [campaignId];
+}

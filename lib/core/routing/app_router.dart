@@ -13,7 +13,10 @@ import '../../features/checklists/presentation/checklists_screen.dart';
 import '../../features/crm/presentation/crm_screen.dart';
 import '../../features/dashboard/presentation/dashboard_screen.dart';
 import '../../features/fin_ops/presentation/fin_ops_screen.dart';
+import '../../features/greetings/presentation/greetings_owner_screen.dart';
 import '../../features/hr/presentation/hr_screen.dart';
+import '../../features/jobs/presentation/jobs_owner_screen.dart';
+import '../../features/jobs/presentation/jobs_screen.dart';
 import '../../features/integrations/presentation/integrations_screen.dart';
 import '../../features/leads/presentation/leads_screen.dart';
 import '../../features/loyalty/presentation/loyalty_screen.dart';
@@ -200,6 +203,30 @@ GoRouter createRouter(
         path: '/hr',
         parentNavigatorKey: _rootNavigatorKey,
         builder: (context, state) => const PaykHomeBackScope(child: HrScreen()),
+      ),
+
+      // Вакансии магазина: вакансии, чаты с соискателями, профиль компании.
+      GoRoute(
+        path: '/hr/jobs',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => JobsScreen(
+          initialTab: state.uri.queryParameters['tab'] == 'chats' ? 1 : 0,
+        ),
+      ),
+
+      // Владелец сети: модерация вакансий (web /jobs-owner).
+      GoRoute(
+        path: '/jobs-owner',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) =>
+            JobsOwnerScreen(initialTab: state.uri.queryParameters['tab']),
+      ),
+
+      // Владелец сети: поздравления и спорные проверки паспорта (web /greetings).
+      GoRoute(
+        path: '/greetings',
+        parentNavigatorKey: _rootNavigatorKey,
+        builder: (context, state) => const GreetingsOwnerScreen(),
       ),
 
       // Сделки и Лиды (Спринт 9.3)

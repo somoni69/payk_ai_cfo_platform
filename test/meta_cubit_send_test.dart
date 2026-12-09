@@ -157,6 +157,33 @@ class _FakeMetaRepository implements MetaRepository {
   @override
   Future<ThreadTask> finishThreadTask(int threadId, int taskId) =>
       throw UnimplementedError();
+
+  @override
+  Future<Map<int, int>> getGoals() async => const {};
+
+  @override
+  Future<Map<int, int>> saveGoals(Map<int, int> plans) async => plans;
+
+  @override
+  Future<MetaStage> createStage({
+    required String name,
+    required String color,
+    String kind = 'normal',
+  }) async => MetaStage(id: 1, name: name, color: color, kind: kind);
+
+  @override
+  Future<MetaStage> updateStage(
+    int id, {
+    String? name,
+    String? color,
+    String? kind,
+  }) async => MetaStage(id: id, name: name ?? '');
+
+  @override
+  Future<void> deleteStage(int id) async {}
+
+  @override
+  Future<List<MetaStage>> reorderStages(List<int> ids) async => const [];
 }
 
 void main() {

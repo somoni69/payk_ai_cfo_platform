@@ -1687,12 +1687,41 @@ class _LegalSectionScreenState extends State<LegalSectionScreen> {
                     ),
                   ),
                 ],
+                if (_canManageLegal(context))
+                  IconButton(
+                    key: ValueKey('legal-deadline-delete-${dl.id}'),
+                    tooltip: localeCubit.translate('common_delete'),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => _confirmDeleteDeadline(context, dl),
+                    icon: Icon(
+                      TablerIcons.trash,
+                      size: 18,
+                      color: colors.accentRed,
+                    ),
+                  ),
               ],
             ),
           ),
         );
       },
     );
+  }
+
+  Future<void> _confirmDeleteDeadline(
+    BuildContext context,
+    LegalDeadline deadline,
+  ) async {
+    final bloc = context.read<LegalBloc>();
+    final locale = context.read<LanguageCubit>();
+    final ok = await showConfirmDialog(
+      context,
+      title: locale.translate('legal_deadline_delete_title'),
+      message: locale.translate(
+        'legal_deadline_delete_msg',
+        params: {'title': deadline.title},
+      ),
+    );
+    if (ok) bloc.add(DeleteDeadlineRequested(deadline.id));
   }
 }
 

@@ -1132,4 +1132,22 @@ class ApiCashRepository implements CashRepository {
       );
     }
   }
+
+  @override
+  Future<PosPermit> getPosPermit() async {
+    try {
+      final response = await _dio.get('/cash/pos/permit');
+      final data = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{};
+      return PosPermit(
+        needsPin: data['needs_pin'] == true,
+        pinSet: data['pin_set'] == true,
+      );
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
+  }
 }

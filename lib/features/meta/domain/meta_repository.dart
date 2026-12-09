@@ -69,4 +69,27 @@ abstract class MetaRepository {
     int? assigneeId,
   });
   Future<ThreadTask> finishThreadTask(int threadId, int taskId);
+
+  /// Планы успешных диалогов в месяц: userId → план.
+  Future<Map<int, int>> getGoals();
+
+  Future<Map<int, int>> saveGoals(Map<int, int> plans);
+
+  Future<MetaStage> createStage({
+    required String name,
+    required String color,
+    String kind = 'normal',
+  });
+
+  Future<MetaStage> updateStage(
+    int id, {
+    String? name,
+    String? color,
+    String? kind,
+  });
+
+  /// Удалить этап: диалоги переедут в соседний.
+  Future<void> deleteStage(int id);
+
+  Future<List<MetaStage>> reorderStages(List<int> ids);
 }

@@ -10,6 +10,7 @@ import '../../../core/theme/theme_extensions.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
 import '../domain/meta_models.dart';
 import '../domain/meta_repository.dart';
+import 'meta_stage_goal_sheets.dart';
 
 /// One funnel column at a time. Horizontal kanban does not fit a phone;
 /// stage chips plus a vertical list do, and the side buttons move a dialog
@@ -110,6 +111,12 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
     }
   }
 
+  Future<void> _manageStages() async {
+    final repo = context.read<MetaRepository>();
+    final changed = await showMetaStagesSheet(context, repo, _stages);
+    if (changed == true && mounted) await _load();
+  }
+
   Future<void> _move(MetaThread thread, int stageId) async {
     final language = context.read<LanguageCubit>();
     try {
@@ -208,19 +215,31 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: TextField(
-            controller: _search,
-            onChanged: (value) => setState(() => _query = value),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: language.translate('meta_funnel_search'),
-              prefixIcon: Icon(
-                TablerIcons.search,
-                size: 18,
-                color: colors.textSecondary,
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  onChanged: (value) => setState(() => _query = value),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: language.translate('meta_funnel_search'),
+                    prefixIcon: Icon(
+                      TablerIcons.search,
+                      size: 18,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
               ),
-            ),
+              IconButton(
+                key: const ValueKey('meta-stages-manage'),
+                tooltip: language.translate('meta_stages_title'),
+                onPressed: _manageStages,
+                icon: const Icon(TablerIcons.adjustments_horizontal),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 8),

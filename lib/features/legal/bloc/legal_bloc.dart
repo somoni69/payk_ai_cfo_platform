@@ -26,6 +26,7 @@ class LegalBloc extends Bloc<LegalEvent, LegalState> {
     on<CreateLawRequested>(_onCreateLaw, transformer: sequential());
     on<DeleteLawRequested>(_onDeleteLaw, transformer: sequential());
     on<CreateDeadlineRequested>(_onCreateDeadline, transformer: sequential());
+    on<DeleteDeadlineRequested>(_onDeleteDeadline, transformer: sequential());
     on<CreateTemplateRequested>(_onCreateTemplate, transformer: sequential());
     on<UpdateTemplateRequested>(_onUpdateTemplate, transformer: sequential());
     on<DeleteTemplateRequested>(_onDeleteTemplate, transformer: sequential());
@@ -278,6 +279,36 @@ class LegalBloc extends Bloc<LegalEvent, LegalState> {
         latest.copyWith(
           isMutating: false,
           laws: latest.laws.where((law) => law.id != event.id).toList(),
+        ),
+      );
+    } catch (error) {
+      if (emit.isDone || state is! LegalLoaded) return;
+      emit(
+        (state as LegalLoaded).copyWith(
+          isMutating: false,
+          errorMessage: userFacingError(error, fallback: ErrorKeys.saveFailed),
+        ),
+      );
+    }
+  }
+
+  Future<void> _onDeleteDeadline(
+    DeleteDeadlineRequested event,
+    Emitter<LegalState> emit,
+  ) async {
+    if (state is! LegalLoaded) return;
+    final current = state as LegalLoaded;
+    emit(
+      current.copyWith(isMutating: true, clearError: true, clearSuccess: true),
+    );
+    try {
+      await _repository.deleteDeadline(event.id);
+      if (emit.isDone || state is! LegalLoaded) return;
+      final latest = state as LegalLoaded;
+      emit(
+        latest.copyWith(
+          isMutating: false,
+          deadlines: latest.deadlines.where((d) => d.id != event.id).toList(),
         ),
       );
     } catch (error) {

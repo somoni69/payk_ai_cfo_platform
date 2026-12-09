@@ -602,6 +602,47 @@ class ApiMarketingRepository
     _imageCancelToken = null;
     _videoCancelToken = null;
   }
+
+  @override
+  Future<MarketingCampaignAi> getAiCampaign(String campaignId) async {
+    final id = int.tryParse(campaignId);
+    if (id == null || id <= 0) {
+      throw const RepositoryFailure(ErrorKeys.invalidId);
+    }
+    try {
+      final response = await _apiClient.dio.get('/marketing/ai/campaigns/$id');
+      return MarketingCampaignAi.fromJson(
+        Map<String, dynamic>.from(response.data as Map),
+      );
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
+  }
+
+  @override
+  Future<List<MarketingMediaAsset>> getConceptMedia(String conceptId) async {
+    final id = int.tryParse(conceptId);
+    if (id == null || id <= 0) {
+      throw const RepositoryFailure(ErrorKeys.invalidId);
+    }
+    try {
+      final response = await _apiClient.dio.get(
+        '/marketing/ai/concepts/$id/media',
+      );
+      final raw = response.data;
+      if (raw is! List) return const [];
+      return [
+        for (final item in raw.whereType<Map>())
+          MarketingMediaAsset.fromJson(Map<String, dynamic>.from(item)),
+      ];
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
+  }
 }
 
 DateTime? _date(Object? raw) =>

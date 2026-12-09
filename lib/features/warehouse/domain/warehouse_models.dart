@@ -217,3 +217,59 @@ class WarehouseExpiringRow {
     required this.atRiskAmount,
   });
 }
+
+/// Партия с истекающим сроком (`GET /warehouse/expiring`).
+class ExpiringBatch {
+  final int batchId;
+  final int productId;
+  final String productName;
+  final String? code;
+  final String unit;
+  final double qty;
+  final DateTime? expiryDate;
+  final int daysLeft;
+  final bool expired;
+  final double price;
+  final double suggestedDiscount;
+
+  /// null — уценка не нужна (в т.ч. у просрочки: её списывают).
+  final double? discountedPrice;
+  final double atRiskAmount;
+
+  const ExpiringBatch({
+    required this.batchId,
+    required this.productId,
+    required this.productName,
+    this.code,
+    this.unit = '',
+    this.qty = 0,
+    this.expiryDate,
+    this.daysLeft = 0,
+    this.expired = false,
+    this.price = 0,
+    this.suggestedDiscount = 0,
+    this.discountedPrice,
+    this.atRiskAmount = 0,
+  });
+
+  factory ExpiringBatch.fromJson(Map<String, dynamic> j) {
+    double d(Object? v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
+    int i(Object? v) => v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+    final discounted = j['discounted_price'];
+    return ExpiringBatch(
+      batchId: i(j['batch_id']),
+      productId: i(j['product_id']),
+      productName: '${j['product_name'] ?? ''}',
+      code: j['code']?.toString(),
+      unit: '${j['unit'] ?? ''}',
+      qty: d(j['qty']),
+      expiryDate: DateTime.tryParse('${j['expiry_date'] ?? ''}'),
+      daysLeft: i(j['days_left']),
+      expired: j['expired'] == true,
+      price: d(j['price']),
+      suggestedDiscount: d(j['suggested_discount']),
+      discountedPrice: discounted == null ? null : d(discounted),
+      atRiskAmount: d(j['at_risk_amount']),
+    );
+  }
+}

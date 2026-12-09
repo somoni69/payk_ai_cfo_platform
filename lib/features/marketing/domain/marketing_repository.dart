@@ -80,6 +80,11 @@ abstract class MarketingRepository {
   );
 
   Future<List<int>> exportCampaigns({String format = 'xlsx'});
+
+  Future<MarketingCampaignAi> getAiCampaign(String campaignId);
+
+  /// История версий медиа по концепции — свежие первыми.
+  Future<List<MarketingMediaAsset>> getConceptMedia(String conceptId);
 }
 
 abstract interface class CancellableMarketingRepository {

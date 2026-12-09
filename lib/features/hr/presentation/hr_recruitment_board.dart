@@ -8,6 +8,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/ledger_buttons.dart';
 import '../../../core/theme/ledger_layout.dart';
 import '../../../core/theme/theme_extensions.dart';
+import '../../../presentation/widgets/confirm_dialog.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
 import '../bloc/hr_bloc.dart';
 import '../bloc/hr_event.dart';
@@ -348,6 +349,18 @@ class _CandidateCard extends StatelessWidget {
                 ),
                 if (canWrite)
                   IconButton(
+                    key: ValueKey('hr-candidate-actions-${candidate.id}'),
+                    visualDensity: VisualDensity.compact,
+                    tooltip: language.translate('hrcard_title'),
+                    onPressed: () => showCandidateActions(context, candidate),
+                    icon: Icon(
+                      TablerIcons.dots_vertical,
+                      size: 16,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                if (canWrite)
+                  IconButton(
                     visualDensity: VisualDensity.compact,
                     tooltip: language.translate('hr_recruitment_delete'),
                     onPressed: () => _confirmDelete(context),
@@ -371,6 +384,31 @@ class _CandidateCard extends StatelessWidget {
                 fontSize: 11,
               ),
             ),
+            if (candidate.interviewAt != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                '${language.translate('hrcard_interviewAt')}: ${formatLocalizedDateTime(context, candidate.interviewAt!, style: LocalizedDateTimeStyle.dayMonthTime)}',
+                style: textStyles.captionSans.copyWith(
+                  color: colors.brand,
+                  fontSize: 11.5,
+                ),
+              ),
+            ],
+            if (candidate.bonusState == 'ask_hr') ...[
+              const SizedBox(height: 2),
+              Text(
+                language.translate(
+                  'hrcard_bonusAsk',
+                  params: {'name': candidate.fullName},
+                ),
+                style: textStyles.captionSans.copyWith(
+                  color: colors.accentAmber,
+                  fontSize: 11.5,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
             if (candidate.phone != null && candidate.phone!.isNotEmpty) ...[
               const SizedBox(height: 2),
               Text(
@@ -448,4 +486,161 @@ class _CandidateCard extends StatelessWidget {
       child: card,
     );
   }
+}
+
+/// Действия над кандидатом — как на вебе (`CandidateCard`):
+/// собеседование, приём, отмена приёма, бонус за найм.
+Future<void> showCandidateActions(
+  BuildContext context,
+  Candidate candidate,
+) async {
+  final bloc = context.read<HrBloc>();
+  final language = context.read<LanguageCubit>();
+  final action = await LedgerBottomSheet.show<String>(
+    context: context,
+    title: candidate.fullName,
+    builder: (ctx, _) {
+      final colors = ctx.colors;
+      Widget button(String key, String label, {bool danger = false}) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: SizedBox(
+            width: double.infinity,
+            height: kLedgerModalButtonHeight,
+            child: OutlinedButton(
+              key: ValueKey('cand-$key'),
+              style: danger
+                  ? OutlinedButton.styleFrom(foregroundColor: colors.accentRed)
+                  : null,
+              onPressed: () => Navigator.pop(ctx, key),
+              child: Text(label),
+            ),
+          ),
+        );
+      }
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (candidate.bonusState == 'ask_hr') ...[
+            Text(
+              language.translate(
+                'hrcard_bonusAsk',
+                params: {'name': candidate.fullName},
+              ),
+              style: ctx.textStyles.bodySans,
+            ),
+            const SizedBox(height: 8),
+            button('bonus_yes', language.translate('hrcard_bonusYes')),
+            button('bonus_no', language.translate('hrcard_bonusNo')),
+            const SizedBox(height: 8),
+          ],
+          if (candidate.stage != 'hired') ...[
+            button(
+              'interview',
+              language.translate(
+                candidate.interviewAt == null
+                    ? 'hrcard_interview'
+                    : 'hrcard_interviewMove',
+              ),
+            ),
+            button('hire', language.translate('hrcard_hire')),
+          ],
+          if (candidate.canUnhire)
+            button('unhire', language.translate('hrcard_unhire'), danger: true),
+        ],
+      );
+    },
+  );
+  if (action == null || !context.mounted) return;
+  switch (action) {
+    case 'bonus_yes' || 'bonus_no':
+      bloc.add(
+        DecideCandidateBonusRequested(
+          id: candidate.id,
+          kind: 'candidate',
+          works: action == 'bonus_yes',
+        ),
+      );
+    case 'hire':
+      bloc.add(HireCandidateRequested(candidate.id));
+    case 'unhire':
+      final ok = await showConfirmDialog(
+        context,
+        title: language.translate('hrcard_unhireTitle'),
+        message: language.translate('hrcard_unhireMsg'),
+        confirmLabel: language.translate('hrcard_unhire'),
+      );
+      if (ok) bloc.add(UnhireCandidateRequested(candidate.id));
+    case 'interview':
+      await _scheduleInterview(context, bloc, language, candidate);
+  }
+}
+
+Future<void> _scheduleInterview(
+  BuildContext context,
+  HrBloc bloc,
+  LanguageCubit language,
+  Candidate candidate,
+) async {
+  final now = DateTime.now();
+  final initial = candidate.interviewAt?.toLocal() ?? now;
+  final date = await showDatePicker(
+    context: context,
+    initialDate: initial.isBefore(now) ? now : initial,
+    firstDate: DateTime(now.year, now.month, now.day),
+    lastDate: now.add(const Duration(days: 365)),
+    helpText: language.translate('hrcard_interviewDate'),
+  );
+  if (date == null || !context.mounted) return;
+  final time = await showTimePicker(
+    context: context,
+    initialTime: TimeOfDay.fromDateTime(initial),
+    helpText: language.translate('hrcard_interviewTime'),
+  );
+  if (time == null || !context.mounted) return;
+  final address = TextEditingController();
+  final send = await LedgerBottomSheet.show<String>(
+    context: context,
+    title: language.translate('hrcard_interviewTitle'),
+    disposables: [address],
+    builder: (ctx, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          key: const ValueKey('cand-interview-address'),
+          controller: address,
+          decoration: InputDecoration(
+            labelText: language.translate('hrcard_interviewAddress'),
+            hintText: language.translate('hrcard_interviewAddressPh'),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          language.translate('hrcard_interviewHint'),
+          style: ctx.textStyles.captionSans.copyWith(
+            color: ctx.colors.textSecondary,
+          ),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          height: kLedgerModalButtonHeight,
+          child: ElevatedButton(
+            key: const ValueKey('cand-interview-send'),
+            onPressed: () => Navigator.pop(ctx, address.text.trim()),
+            child: Text(language.translate('hrcard_interviewSend')),
+          ),
+        ),
+      ],
+    ),
+  );
+  if (send == null) return;
+  final text = send;
+  bloc.add(
+    ScheduleInterviewRequested(
+      id: candidate.id,
+      at: DateTime(date.year, date.month, date.day, time.hour, time.minute),
+      address: text.isEmpty ? null : text,
+    ),
+  );
 }

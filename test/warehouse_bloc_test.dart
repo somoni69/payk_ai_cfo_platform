@@ -251,6 +251,9 @@ class MockWarehouseRepository implements WarehouseRepository {
     if (shouldFail) throw Exception('Download labels PDF error');
     return [0x25, 0x50, 0x44, 0x46]; // '%PDF'
   }
+
+  @override
+  Future<List<ExpiringBatch>> getExpiring({int days = 30}) async => const [];
 }
 
 void main() {

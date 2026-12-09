@@ -624,6 +624,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                 separatorBuilder: (context, index) => const SizedBox(height: 8),
                 itemBuilder: (context, index) {
                   final e = state.evaluations[index];
+                  final canDelete = _canManageHr(context);
                   return Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -634,12 +635,31 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          e.employeeName ?? '#${e.employeeId}',
-                          style: textStyles.bodySans.copyWith(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 14.5,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                e.employeeName ?? '#${e.employeeId}',
+                                style: textStyles.bodySans.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14.5,
+                                ),
+                              ),
+                            ),
+                            if (canDelete)
+                              IconButton(
+                                key: ValueKey('hr-eval-delete-${e.id}'),
+                                visualDensity: VisualDensity.compact,
+                                tooltip: locale.translate('common_delete'),
+                                onPressed: () =>
+                                    _confirmDeleteEvaluation(context, e),
+                                icon: Icon(
+                                  TablerIcons.trash,
+                                  size: 16,
+                                  color: colors.accentRed,
+                                ),
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 4),
                         Text(
@@ -665,6 +685,25 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
               ),
       ),
     );
+  }
+
+  Future<void> _confirmDeleteEvaluation(
+    BuildContext context,
+    HrEvaluation evaluation,
+  ) async {
+    final bloc = context.read<HrBloc>();
+    final locale = context.read<LanguageCubit>();
+    final ok = await showConfirmDialog(
+      context,
+      title: locale.translate('hr_eval_delete_title'),
+      message: locale.translate(
+        'hr_eval_delete_msg',
+        params: {
+          'name': evaluation.employeeName ?? '#${evaluation.employeeId}',
+        },
+      ),
+    );
+    if (ok) bloc.add(DeleteEvaluationRequested(evaluation.id));
   }
 
   Future<void> _showEvaluationSheet(
