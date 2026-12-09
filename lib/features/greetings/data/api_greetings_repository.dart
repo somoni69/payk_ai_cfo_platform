@@ -107,11 +107,7 @@ class ApiGreetingsRepository implements GreetingsRepository {
   }) => _call(() async {
     final response = await _dio.post<dynamic>(
       '/network/doc-checks/${_id(id)}/decide',
-      data: {
-        'action': action,
-        if (birthDate != null) 'birth_date': birthDate,
-        if (reason != null) 'reason': reason,
-      },
+      data: {'action': action, 'birth_date': ?birthDate, 'reason': ?reason},
     );
     return DocCheckView.fromJson(jMap(response.data));
   }, fallback: 'doccheck_error');

@@ -232,8 +232,8 @@ class ApiNetworkJobsRepository implements NetworkJobsRepository {
     await _dio.patch<dynamic>(
       '/network/jobs/partners/${_id(storeId)}',
       data: {
-        if (verified != null) 'verified': verified,
-        if (blocked != null) 'blocked': blocked,
+        'verified': ?verified,
+        'blocked': ?blocked,
         if (blocked != null) 'blocked_reason': blockedReason,
       },
     );
@@ -306,8 +306,8 @@ class ApiNetworkJobsRepository implements NetworkJobsRepository {
         await _dio.post<dynamic>(
           '/network/jobs/bans',
           data: {
-            if (memberId != null) 'member_id': memberId,
-            if (storeId != null) 'store_id': storeId,
+            'member_id': ?memberId,
+            'store_id': ?storeId,
             'reason': reason,
           },
         );
