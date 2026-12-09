@@ -1,6 +1,8 @@
+import 'loyalty_care_models.dart';
 import 'loyalty_extra_models.dart';
 import 'loyalty_sizes.dart';
 
+export 'loyalty_care_models.dart';
 export 'loyalty_extra_models.dart';
 
 /// Форматы касс программы: SM — супермаркет, CL — «Либос», RS — ресторан.
@@ -556,6 +558,8 @@ class LoyaltyPreview {
     this.source,
     this.identifiedUntil,
     this.serverNow,
+    this.gift,
+    this.personalGift,
   });
 
   final int id;
@@ -583,6 +587,12 @@ class LoyaltyPreview {
   final String? identifiedUntil;
   final String? serverNow;
   final String? why;
+
+  /// Сертификат ко дню рождения на этой кассе (null — подарка нет).
+  final PosGift? gift;
+
+  /// Личный подарок: расчёт опознан кодом подарка (иначе null).
+  final PosPersonalGift? personalGift;
 
   bool get priced => state == 'pending' && amount != null;
   bool get isOpen => state == 'draft' || state == 'pending';
@@ -630,6 +640,8 @@ class LoyaltyPreview {
       identifiedUntil: json['identified_until']?.toString(),
       serverNow: json['server_now']?.toString(),
       why: json['why']?.toString(),
+      gift: PosGift.fromJson(json['gift']),
+      personalGift: PosPersonalGift.fromJson(json['personal_gift']),
     );
   }
 }

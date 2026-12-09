@@ -6,8 +6,11 @@ import '../../../core/localization/locale_number_format.dart';
 import '../../../core/theme/theme_extensions.dart';
 import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
+import 'loyalty_care_sections.dart';
 import 'loyalty_format.dart';
+import 'loyalty_gifts.dart';
 import 'loyalty_size_offers.dart';
+import 'loyalty_store_chats.dart';
 
 class LoyaltyMemberSheet extends StatefulWidget {
   const LoyaltyMemberSheet({
@@ -167,6 +170,7 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
 
     final tabs = <(String, String)>[
       ('profile', language.translate('loyalty_m360_profile')),
+      ('card', language.translate('loyalty_m360_card')),
       ('ledger', language.translate('loyalty_m360_ledger')),
       ('segment', language.translate('loyalty_segment')),
       if (widget.canPurchases) ...[
@@ -196,6 +200,7 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                 Text(
                   '${member.phone} · ${loyaltyStatusLabel(language, member.status)} · ${language.translate('loyalty_balance')} ${money(member.balance)}',
                 ),
+                if (widget.canManage) RevealPhoneButtons(memberId: member.id),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
@@ -215,6 +220,8 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                     language.resolveMessage(_error!),
                     style: TextStyle(color: colors.accentRed),
                   ),
+                if (_tab == 'card')
+                  MemberCardSummarySection(memberId: member.id),
                 if (_tab == 'profile') ...[
                   if (card!.onHold > 0)
                     Text(
@@ -305,6 +312,26 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                         OutlinedButton(
                           onPressed: _adjust,
                           child: Text(language.translate('loyalty_adjust')),
+                        ),
+                      if (widget.canManage)
+                        OutlinedButton(
+                          onPressed: () => openStoreChatForMember(
+                            context,
+                            memberId: member.id,
+                            canAct: widget.canManage,
+                          ),
+                          child: Text(language.translate('loyalty_chat_write')),
+                        ),
+                      if (widget.canManage)
+                        OutlinedButton(
+                          onPressed: () async {
+                            final sent = await showPersonalGiftSheet(
+                              context,
+                              member: member,
+                            );
+                            if (sent) _changed = true;
+                          },
+                          child: Text(language.translate('loyalty_pgift_open')),
                         ),
                       if (widget.canEdit)
                         OutlinedButton(

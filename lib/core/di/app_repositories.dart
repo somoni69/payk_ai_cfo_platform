@@ -29,6 +29,10 @@ import '../../features/integrations/data/api_integrations_repository.dart';
 import '../../features/integrations/domain/integrations_repository.dart';
 import '../../features/leads/data/api_leads_repository.dart';
 import '../../features/leads/domain/leads_repository.dart';
+import '../../features/loyalty/data/api_loyalty_care_repository.dart';
+import '../../features/loyalty/data/api_store_chat_repository.dart';
+import '../../features/loyalty/domain/loyalty_care_repository.dart';
+import '../../features/loyalty/domain/store_chat_repository.dart';
 import '../../features/loyalty/data/api_loyalty_repository.dart';
 import '../../features/loyalty/domain/loyalty_repository.dart';
 import '../../features/showcase/data/api_showcase_repository.dart';
@@ -113,6 +117,12 @@ abstract final class AppRepositories {
     RepositoryProvider<LeadsRepository>(create: (_) => ApiLeadsRepository()),
     RepositoryProvider<LoyaltyRepository>(
       create: (_) => ApiLoyaltyRepository(),
+    ),
+    RepositoryProvider<LoyaltyCareRepository>(
+      create: (_) => ApiLoyaltyCareRepository(),
+    ),
+    RepositoryProvider<StoreChatRepository>(
+      create: (_) => ApiStoreChatRepository(),
     ),
     RepositoryProvider<ShowcaseRepository>(
       create: (_) => ApiShowcaseRepository(),
