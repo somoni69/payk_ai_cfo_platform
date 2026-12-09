@@ -36,10 +36,10 @@ abstract final class LedgerIconSize {
 /// Max height of a content modal: 88% of the screen, never taller than the
 /// remaining space above the keyboard.
 double ledgerModalHeightOf(BuildContext context) {
-  final media = MediaQuery.of(context);
-  final keyboard = media.viewInsets.bottom;
-  final target = media.size.height * kLedgerModalHeightFactor;
-  final maxH = media.size.height - keyboard;
+  final height = MediaQuery.sizeOf(context).height;
+  final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+  final target = height * kLedgerModalHeightFactor;
+  final maxH = height - keyboard;
   if (maxH > 0 && target > maxH) return maxH;
   return target;
 }
@@ -53,11 +53,10 @@ class LedgerLayout {
   });
 
   factory LedgerLayout.of(BuildContext context) {
-    final mq = MediaQuery.of(context);
     return LedgerLayout(
-      size: mq.size,
-      padding: mq.padding,
-      textScale: mq.textScaler.scale(1),
+      size: MediaQuery.sizeOf(context),
+      padding: MediaQuery.paddingOf(context),
+      textScale: MediaQuery.textScalerOf(context).scale(1),
     );
   }
 

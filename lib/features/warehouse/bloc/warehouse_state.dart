@@ -22,6 +22,8 @@ class WarehouseLoaded extends WarehouseState {
   final String? analysisError;
   final bool isPdfDownloading;
   final List<int>? pdfBytes;
+  final int pdfNonce;
+  final int refreshNonce;
   final UiFeedback? feedback;
   final String? errorMessage;
   final String? successMessage;
@@ -37,6 +39,8 @@ class WarehouseLoaded extends WarehouseState {
     this.analysisError,
     this.isPdfDownloading = false,
     this.pdfBytes,
+    this.pdfNonce = 0,
+    this.refreshNonce = 0,
     this.feedback,
     this.errorMessage,
     this.successMessage,
@@ -53,6 +57,8 @@ class WarehouseLoaded extends WarehouseState {
     String? analysisError,
     bool? isPdfDownloading,
     List<int>? pdfBytes,
+    int? pdfNonce,
+    int? refreshNonce,
     UiFeedback? feedback,
     bool clearFeedback = false,
     String? errorMessage,
@@ -78,6 +84,8 @@ class WarehouseLoaded extends WarehouseState {
           : (analysisError ?? this.analysisError),
       isPdfDownloading: isPdfDownloading ?? this.isPdfDownloading,
       pdfBytes: clearPdf ? null : (pdfBytes ?? this.pdfBytes),
+      pdfNonce: pdfNonce ?? this.pdfNonce,
+      refreshNonce: refreshNonce ?? this.refreshNonce,
       feedback: clearFeedback ? null : (feedback ?? this.feedback),
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       successMessage: clearSuccess
@@ -98,6 +106,8 @@ class WarehouseLoaded extends WarehouseState {
     analysisError,
     isPdfDownloading,
     pdfBytes,
+    pdfNonce,
+    refreshNonce,
     feedback,
     errorMessage,
     successMessage,

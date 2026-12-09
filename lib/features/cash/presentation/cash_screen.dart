@@ -8,6 +8,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../../core/lifecycle/foreground_ticker.dart';
 import '../../../core/platform/temp_file_cleanup.dart';
 import '../../../presentation/widgets/image_cache_extent.dart';
 import '../../../core/observability/app_error_reporter.dart';
@@ -146,10 +147,14 @@ mixin _CashViewMixin<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
-  Future<void> _refreshCash(BuildContext context) {
+  Future<void> _refreshCash(BuildContext context) async {
     final bloc = context.read<CashBloc>();
     bloc.add(const LoadCashData());
-    return bloc.stream.firstWhere((state) => state is! CashLoading);
+    try {
+      await bloc.stream
+          .firstWhere((state) => state is! CashLoading)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {}
   }
 
   void _rebuild([VoidCallback? fn]) {
@@ -1215,6 +1220,7 @@ class _CashViewState extends State<CashView> with _CashViewMixin {
                 (tx) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: CashTransactionTile(
+                    key: ValueKey(tx.id),
                     transaction: tx,
                     onEdit: null,
                     onDelete: null,

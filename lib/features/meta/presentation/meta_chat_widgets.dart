@@ -105,11 +105,23 @@ class MetaMessageList extends StatefulWidget {
 class _MetaMessageListState extends State<MetaMessageList> {
   final _scroll = ScrollController();
   var _showDown = false;
+  late List<MetaChatEntry> _reversedEntries;
 
   @override
   void initState() {
     super.initState();
+    _reversedEntries = buildMetaChatEntries(widget.messages).reversed.toList();
     _scroll.addListener(_onScroll);
+  }
+
+  @override
+  void didUpdateWidget(covariant MetaMessageList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.messages, oldWidget.messages)) {
+      _reversedEntries = buildMetaChatEntries(
+        widget.messages,
+      ).reversed.toList();
+    }
   }
 
   @override
@@ -130,7 +142,7 @@ class _MetaMessageListState extends State<MetaMessageList> {
     final now = (widget.now ?? DateTime.now)();
     // Reversed list: the newest entry sits at offset 0, so a new message and
     // the keyboard opening keep the bottom in view without extra scrolling.
-    final entries = buildMetaChatEntries(widget.messages).reversed.toList();
+    final entries = _reversedEntries;
     return Stack(
       children: [
         ListView.builder(
@@ -293,29 +305,33 @@ class MetaBubble extends StatelessWidget {
         ],
       );
     } else {
-      final column = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      // Avoid O(N^2) IntrinsicWidth passes inside ListView.builder.
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
         mainAxisSize: MainAxisSize.min,
         children: [
-          MetaAttachments(
-            items: message.attachments,
-            outgoing: out,
-            text: message.text,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              MetaAttachments(
+                items: message.attachments,
+                outgoing: out,
+                text: message.text,
+              ),
+              if (text.isNotEmpty)
+                Text(
+                  text,
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textPrimary,
+                  ),
+                ),
+            ],
           ),
-          if (text.isNotEmpty)
-            Text(
-              text,
-              style: textStyles.captionSans.copyWith(color: colors.textPrimary),
-            ),
-          Align(alignment: Alignment.centerRight, child: meta),
+          const SizedBox(height: 2),
+          meta,
         ],
       );
-      // Compact cards hug their content; media keeps the full bubble width
-      // because images and video have no intrinsic width before loading.
-      const compact = {'location', 'link', 'file', 'audio'};
-      body = message.attachments.every((a) => compact.contains(a.kind))
-          ? IntrinsicWidth(child: column)
-          : column;
     }
 
     return Align(

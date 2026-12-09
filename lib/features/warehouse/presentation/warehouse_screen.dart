@@ -10,6 +10,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../../presentation/widgets/image_cache_extent.dart';
 import '../../../core/network/user_facing_error.dart';
 import '../../../core/observability/app_error_reporter.dart';
+import '../../../core/platform/temp_file_cleanup.dart';
 import '../../../core/localization/locale_number_format.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/localization/locale_date_time_format.dart';
@@ -98,10 +99,20 @@ void _openWarehouseSection(BuildContext context, WarehouseSection section) {
   );
 }
 
-Future<void> _refreshWarehouse(BuildContext context) {
+Future<void> _refreshWarehouse(BuildContext context) async {
   final bloc = context.read<WarehouseBloc>();
+  final prevNonce = bloc.state is WarehouseLoaded
+      ? (bloc.state as WarehouseLoaded).refreshNonce
+      : -1;
+  final done = bloc.stream
+      .firstWhere(
+        (state) =>
+            state is WarehouseError ||
+            (state is WarehouseLoaded && state.refreshNonce != prevNonce),
+      )
+      .timeout(const Duration(seconds: 15), onTimeout: () => bloc.state);
   bloc.add(const LoadWarehouseData());
-  return bloc.stream.firstWhere((state) => state is! WarehouseLoading);
+  await done;
 }
 
 Future<void> _shareWarehousePdfBytes(
@@ -109,14 +120,19 @@ Future<void> _shareWarehousePdfBytes(
   LanguageCubit language,
   List<int> bytes,
 ) async {
+  final origin = shareOriginFromContext(context);
   try {
     final tempDir = await getTemporaryDirectory();
     final file = File(
       '${tempDir.path}/warehouse_labels_${DateTime.now().millisecondsSinceEpoch}.pdf',
     );
     await file.writeAsBytes(bytes);
+    scheduleTempFileDeletion(file);
     await SharePlus.instance.share(
-      ShareParams(files: [XFile(file.path, mimeType: 'application/pdf')]),
+      ShareParams(
+        files: [XFile(file.path, mimeType: 'application/pdf')],
+        sharePositionOrigin: origin,
+      ),
     );
   } catch (e) {
     if (!context.mounted) return;
@@ -199,7 +215,7 @@ class _WarehouseViewState extends State<WarehouseView> {
         final hasPdf =
             current.pdfBytes != null &&
             current.pdfBytes!.isNotEmpty &&
-            current.pdfBytes != prevLoaded?.pdfBytes;
+            current.pdfNonce != prevLoaded?.pdfNonce;
         final hasMessage =
             (current.errorMessage != null &&
                 current.errorMessage != prevLoaded?.errorMessage) ||
@@ -211,6 +227,7 @@ class _WarehouseViewState extends State<WarehouseView> {
       },
       listener: (context, state) {
         if (state is! WarehouseLoaded) return;
+        if (ModalRoute.of(context)?.isCurrent != true) return;
         if (state.pdfBytes != null && state.pdfBytes!.isNotEmpty) {
           _shareWarehousePdfBytes(context, localeCubit, state.pdfBytes!);
         }
@@ -1283,34 +1300,19 @@ class WarehouseSectionScreen extends StatelessWidget {
                 }
               : null,
           body: BlocListener<WarehouseBloc, WarehouseState>(
+            listenWhen: (previous, current) {
+              if (current is! WarehouseLoaded) return false;
+              final prevLoaded = previous is WarehouseLoaded ? previous : null;
+              return current.pdfBytes != null &&
+                  current.pdfBytes!.isNotEmpty &&
+                  current.pdfNonce != prevLoaded?.pdfNonce;
+            },
             listener: (context, state) {
-              if (state is WarehouseLoaded &&
-                  state.pdfBytes != null &&
-                  state.pdfBytes!.isNotEmpty) {
-                final bytes = state.pdfBytes!;
-                () async {
-                  try {
-                    final tempDir = await getTemporaryDirectory();
-                    final file = File(
-                      '${tempDir.path}/warehouse_labels_${DateTime.now().millisecondsSinceEpoch}.pdf',
-                    );
-                    await file.writeAsBytes(bytes);
-                    await SharePlus.instance.share(
-                      ShareParams(
-                        files: [XFile(file.path, mimeType: 'application/pdf')],
-                      ),
-                    );
-                  } catch (e) {
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          language.resolveMessage(userFacingError(e)),
-                        ),
-                      ),
-                    );
-                  }
-                }();
+              if (state is! WarehouseLoaded) return;
+              if (ModalRoute.of(context)?.isCurrent != true) return;
+              final bytes = state.pdfBytes;
+              if (bytes != null && bytes.isNotEmpty) {
+                _shareWarehousePdfBytes(context, language, bytes);
               }
             },
             child: loadedState != null
@@ -1494,6 +1496,11 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
     final oCcy = localizedDecimalFormat(context);
     final filtered = _filtered;
     final lowCount = state.products.where(_isLowOrOutOfStock).length;
+    final canWrite = context.select<AuthBloc, bool>((bloc) {
+      final auth = bloc.state;
+      return auth is AuthAuthenticated &&
+          auth.role.canWrite(AppCapability.warehouse);
+    });
 
     return RefreshIndicator(
       onRefresh: () async {
@@ -1787,10 +1794,6 @@ class _WarehouseProductsTabState extends State<_WarehouseProductsTab> {
           }
 
           final product = filtered[index - 2];
-          final auth = context.watch<AuthBloc>().state;
-          final canWrite =
-              auth is AuthAuthenticated &&
-              auth.role.canWrite(AppCapability.warehouse);
 
           final isOutOfStock = product.stockQty <= 0;
           final isLowStock = product.minStock != null
@@ -2266,8 +2269,18 @@ Widget _buildBatchesTab(
   return RefreshIndicator(
     onRefresh: () async {
       final bloc = context.read<WarehouseBloc>();
+      final prevNonce = bloc.state is WarehouseLoaded
+          ? (bloc.state as WarehouseLoaded).refreshNonce
+          : -1;
+      final done = bloc.stream
+          .firstWhere(
+            (s) =>
+                s is WarehouseError ||
+                (s is WarehouseLoaded && s.refreshNonce != prevNonce),
+          )
+          .timeout(const Duration(seconds: 15), onTimeout: () => bloc.state);
       bloc.add(LoadBatchesRequested(expiringOnly: state.batchesExpiringOnly));
-      await bloc.stream.firstWhere((s) => s is! WarehouseLoading);
+      await done;
     },
     child: ListView(
       primary: false,
@@ -2469,12 +2482,16 @@ Widget _buildBatchesTab(
   );
 }
 
+final _aiBoldRegex = RegExp(r'\*\*(.+?)\*\*');
+final _aiHeadingRegex = RegExp(r'^#{1,6}\s*', multiLine: true);
+final _aiBulletRegex = RegExp(r'^\s*[-*]\s+', multiLine: true);
+
 /// Strip markdown markers from AI summary (web AnalysisTab parity).
 String _plainAiText(String md) {
   return md
-      .replaceAllMapped(RegExp(r'\*\*(.+?)\*\*'), (m) => m[1] ?? '')
-      .replaceAll(RegExp(r'^#{1,6}\s*', multiLine: true), '')
-      .replaceAll(RegExp(r'^\s*[-*]\s+', multiLine: true), '• ')
+      .replaceAllMapped(_aiBoldRegex, (m) => m[1] ?? '')
+      .replaceAll(_aiHeadingRegex, '')
+      .replaceAll(_aiBulletRegex, '• ')
       .trim();
 }
 
@@ -2485,434 +2502,451 @@ Widget _buildAnalysisTab(BuildContext context, WarehouseLoaded state) {
   final oCcy = localizedDecimalFormat(context);
   final analysis = state.stockAnalysis;
 
-  return ListView(
-    primary: false,
-    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16 + kLiquidNavClearance),
-    children: [
-      LedgerCard(
-        borderRadius: 12,
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  TablerIcons.chart_bar,
-                  size: LedgerIconSize.lg,
-                  color: colors.brand,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    language.translate('warehouse_analysis_title'),
-                    style: textStyles.bodySans.copyWith(
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15.5,
+  return RefreshIndicator(
+    onRefresh: () async {
+      final bloc = context.read<WarehouseBloc>();
+      final done = bloc.stream
+          .firstWhere(
+            (s) =>
+                s is WarehouseError ||
+                (s is WarehouseLoaded && !s.isAnalysisLoading),
+          )
+          .timeout(const Duration(seconds: 95), onTimeout: () => bloc.state);
+      bloc.add(const RunStockAnalysisRequested());
+      await done;
+    },
+    child: ListView(
+      primary: false,
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16 + kLiquidNavClearance),
+      children: [
+        LedgerCard(
+          borderRadius: 12,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    TablerIcons.chart_bar,
+                    size: LedgerIconSize.lg,
+                    color: colors.brand,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      language.translate('warehouse_analysis_title'),
+                      style: textStyles.bodySans.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15.5,
+                      ),
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                language.translate('warehouse_analysis_subtitle'),
+                style: textStyles.captionSans.copyWith(
+                  color: colors.textSecondary,
+                  fontSize: 13,
+                ),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
+                onPressed: state.isAnalysisLoading
+                    ? null
+                    : () => context.read<WarehouseBloc>().add(
+                        const RunStockAnalysisRequested(),
+                      ),
+                icon: state.isAnalysisLoading
+                    ? SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.surface,
+                        ),
+                      )
+                    : const Icon(TablerIcons.refresh, size: LedgerIconSize.md),
+                label: Text(
+                  language.translate(
+                    analysis == null
+                        ? 'warehouse_analysis_run'
+                        : 'warehouse_analysis_rerun',
+                  ),
+                ),
+              ),
+              if (analysis == null && !state.isAnalysisLoading) ...[
+                const SizedBox(height: 10),
+                Text(
+                  language.translate('warehouse_analysis_idle'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textTooltip,
+                    fontSize: 12.5,
                   ),
                 ),
               ],
+            ],
+          ),
+        ),
+        if (state.isAnalysisLoading) ...[
+          const SizedBox(height: 16),
+          const LedgerShimmer(child: LedgerTextBlockShimmer()),
+        ],
+        if (state.analysisError != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            language.resolveMessage(state.analysisError!),
+            style: textStyles.captionSans.copyWith(
+              color: colors.accentRed,
+              fontSize: 13,
             ),
-            const SizedBox(height: 6),
+          ),
+        ],
+        if (analysis != null) ...[
+          const SizedBox(height: 16),
+          LedgerPairRow(
+            gap: 10,
+            left: LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    language.translate('warehouse_analysis_stat_items'),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${analysis.totalItems}',
+                      style: textStyles.h2Sans.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 20,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            right: LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    language.translate('warehouse_analysis_stat_zero'),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      '${analysis.zeroItems}',
+                      style: textStyles.h2Sans.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 20,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          LedgerPairRow(
+            gap: 10,
+            left: LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    language.translate('warehouse_analysis_stat_value'),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      oCcy.format(analysis.stockValue),
+                      style: textStyles.bodyMono.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colors.brand,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            right: LedgerCard(
+              borderRadius: 12,
+              padding: const EdgeInsets.all(14),
+              borderColor: analysis.atRiskAmount > 0
+                  ? colors.accentRed.withValues(alpha: 0.4)
+                  : colors.border,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    language.translate('warehouse_analysis_stat_risk'),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      oCcy.format(analysis.atRiskAmount),
+                      style: textStyles.bodyMono.copyWith(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                        color: analysis.atRiskAmount > 0
+                            ? colors.accentRed
+                            : colors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    language.translate(
+                      'warehouse_analysis_stat_risk_hint',
+                      params: {
+                        'count': '${analysis.expiringCount}',
+                        'expired': '${analysis.expiredCount}',
+                      },
+                    ),
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textTooltip,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (analysis.summary.trim().isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: colors.accentAmber.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    language.translate('warehouse_analysis_summary_title'),
+                    style: textStyles.bodySans.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _plainAiText(analysis.summary),
+                    style: textStyles.captionSans.copyWith(
+                      fontSize: 13.5,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (analysis.lowStock.isNotEmpty) ...[
+            const SizedBox(height: 16),
             Text(
-              language.translate('warehouse_analysis_subtitle'),
+              language.translate('warehouse_analysis_low_stock'),
+              style: textStyles.bodySans.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: 15.5,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...analysis.lowStock.map(
+              (row) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          row.name,
+                          style: textStyles.bodySans.copyWith(
+                            fontWeight: FontWeight.w500,
+                            fontSize: 14.5,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '${formatLocalizedNumber(context, row.qty)} ${row.unit}',
+                        style: textStyles.bodyMono.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+          if (analysis.expiring.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(
+              language.translate('warehouse_analysis_risk_title'),
+              style: textStyles.bodySans.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: 15.5,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              language.translate('warehouse_analysis_risk_subtitle'),
               style: textStyles.captionSans.copyWith(
                 color: colors.textSecondary,
                 fontSize: 13,
               ),
             ),
-            const SizedBox(height: 14),
-            ElevatedButton.icon(
-              onPressed: state.isAnalysisLoading
-                  ? null
-                  : () => context.read<WarehouseBloc>().add(
-                      const RunStockAnalysisRequested(),
-                    ),
-              icon: state.isAnalysisLoading
-                  ? SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colors.surface,
-                      ),
-                    )
-                  : const Icon(TablerIcons.refresh, size: LedgerIconSize.md),
-              label: Text(
-                language.translate(
-                  analysis == null
-                      ? 'warehouse_analysis_run'
-                      : 'warehouse_analysis_rerun',
-                ),
-              ),
-            ),
-            if (analysis == null && !state.isAnalysisLoading) ...[
-              const SizedBox(height: 10),
-              Text(
-                language.translate('warehouse_analysis_idle'),
-                style: textStyles.captionSans.copyWith(
-                  color: colors.textTooltip,
-                  fontSize: 12.5,
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-      if (state.isAnalysisLoading) ...[
-        const SizedBox(height: 16),
-        const LedgerShimmer(child: LedgerTextBlockShimmer()),
-      ],
-      if (state.analysisError != null) ...[
-        const SizedBox(height: 12),
-        Text(
-          language.resolveMessage(state.analysisError!),
-          style: textStyles.captionSans.copyWith(
-            color: colors.accentRed,
-            fontSize: 13,
-          ),
-        ),
-      ],
-      if (analysis != null) ...[
-        const SizedBox(height: 16),
-        LedgerPairRow(
-          gap: 10,
-          left: LedgerCard(
-            borderRadius: 12,
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  language.translate('warehouse_analysis_stat_items'),
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textSecondary,
-                    fontSize: 13,
+            const SizedBox(height: 8),
+            ...analysis.expiring.map((row) {
+              final tone = row.expired ? colors.accentRed : colors.accentAmber;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: tone.withValues(alpha: 0.35)),
                   ),
-                ),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '${analysis.totalItems}',
-                    style: textStyles.h2Sans.copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 20,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          right: LedgerCard(
-            borderRadius: 12,
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  language.translate('warehouse_analysis_stat_zero'),
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textSecondary,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '${analysis.zeroItems}',
-                    style: textStyles.h2Sans.copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 20,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        LedgerPairRow(
-          gap: 10,
-          left: LedgerCard(
-            borderRadius: 12,
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  language.translate('warehouse_analysis_stat_value'),
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textSecondary,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    oCcy.format(analysis.stockValue),
-                    style: textStyles.bodyMono.copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: colors.brand,
-                      fontSize: 16,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          right: LedgerCard(
-            borderRadius: 12,
-            padding: const EdgeInsets.all(14),
-            borderColor: analysis.atRiskAmount > 0
-                ? colors.accentRed.withValues(alpha: 0.4)
-                : colors.border,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  language.translate('warehouse_analysis_stat_risk'),
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textSecondary,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    oCcy.format(analysis.atRiskAmount),
-                    style: textStyles.bodyMono.copyWith(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                      color: analysis.atRiskAmount > 0
-                          ? colors.accentRed
-                          : colors.textPrimary,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  language.translate(
-                    'warehouse_analysis_stat_risk_hint',
-                    params: {
-                      'count': '${analysis.expiringCount}',
-                      'expired': '${analysis.expiredCount}',
-                    },
-                  ),
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textTooltip,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (analysis.summary.trim().isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: colors.accentAmber.withValues(alpha: 0.45),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  language.translate('warehouse_analysis_summary_title'),
-                  style: textStyles.bodySans.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _plainAiText(analysis.summary),
-                  style: textStyles.captionSans.copyWith(
-                    fontSize: 13.5,
-                    height: 1.4,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        if (analysis.lowStock.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Text(
-            language.translate('warehouse_analysis_low_stock'),
-            style: textStyles.bodySans.copyWith(
-              fontWeight: FontWeight.w600,
-              fontSize: 15.5,
-            ),
-          ),
-          const SizedBox(height: 8),
-          ...analysis.lowStock.map(
-            (row) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        row.name,
-                        style: textStyles.bodySans.copyWith(
-                          fontWeight: FontWeight.w500,
-                          fontSize: 14.5,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      '${formatLocalizedNumber(context, row.qty)} ${row.unit}',
-                      style: textStyles.bodyMono.copyWith(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-        if (analysis.expiring.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Text(
-            language.translate('warehouse_analysis_risk_title'),
-            style: textStyles.bodySans.copyWith(
-              fontWeight: FontWeight.w600,
-              fontSize: 15.5,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            language.translate('warehouse_analysis_risk_subtitle'),
-            style: textStyles.captionSans.copyWith(
-              color: colors.textSecondary,
-              fontSize: 13,
-            ),
-          ),
-          const SizedBox(height: 8),
-          ...analysis.expiring.map((row) {
-            final tone = row.expired ? colors.accentRed : colors.accentAmber;
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: tone.withValues(alpha: 0.35)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            row.productName,
-                            style: textStyles.bodySans.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 15,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              row.productName,
+                              style: textStyles.bodySans.copyWith(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 15,
+                              ),
                             ),
                           ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tone.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(6),
-                          ),
-                          child: Text(
-                            row.expired
-                                ? language.translate('warehouse_batch_expired')
-                                : language.translate(
-                                    'warehouse_batch_days_left',
-                                    params: {'days': '${row.daysLeft}'},
-                                  ),
-                            style: textStyles.captionSans.copyWith(
-                              color: tone,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 12,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tone.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              row.expired
+                                  ? language.translate(
+                                      'warehouse_batch_expired',
+                                    )
+                                  : language.translate(
+                                      'warehouse_batch_days_left',
+                                      params: {'days': '${row.daysLeft}'},
+                                    ),
+                              style: textStyles.captionSans.copyWith(
+                                color: tone,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 12,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      language.translate(
-                        'warehouse_batch_qty',
-                        params: {
-                          'qty': formatLocalizedNumber(context, row.qty),
-                          'unit': row.unit,
-                        },
+                        ],
                       ),
-                      style: textStyles.captionSans.copyWith(
-                        color: colors.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                    if (row.expiryDate != null)
+                      const SizedBox(height: 6),
                       Text(
                         language.translate(
-                          'warehouse_batch_expiry',
+                          'warehouse_batch_qty',
                           params: {
-                            'date': formatLocalizedDateTime(
-                              context,
-                              row.expiryDate!,
-                              style: LocalizedDateTimeStyle.date,
-                            ),
+                            'qty': formatLocalizedNumber(context, row.qty),
+                            'unit': row.unit,
                           },
                         ),
                         style: textStyles.captionSans.copyWith(
-                          color: tone,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 12.5,
+                          color: colors.textSecondary,
+                          fontSize: 13,
                         ),
                       ),
-                    const SizedBox(height: 2),
-                    Text(
-                      language.translate(
-                        'warehouse_analysis_at_risk_amount',
-                        params: {'amount': oCcy.format(row.atRiskAmount)},
+                      if (row.expiryDate != null)
+                        Text(
+                          language.translate(
+                            'warehouse_batch_expiry',
+                            params: {
+                              'date': formatLocalizedDateTime(
+                                context,
+                                row.expiryDate!,
+                                style: LocalizedDateTimeStyle.date,
+                              ),
+                            },
+                          ),
+                          style: textStyles.captionSans.copyWith(
+                            color: tone,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      const SizedBox(height: 2),
+                      Text(
+                        language.translate(
+                          'warehouse_analysis_at_risk_amount',
+                          params: {'amount': oCcy.format(row.atRiskAmount)},
+                        ),
+                        style: textStyles.bodyMono.copyWith(
+                          color: colors.accentRed,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
                       ),
-                      style: textStyles.bodyMono.copyWith(
-                        color: colors.accentRed,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13.5,
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            );
-          }),
+              );
+            }),
+          ],
         ],
       ],
-    ],
+    ),
   );
 }
 
@@ -2948,194 +2982,182 @@ Future<void> _showEditBatchDialog(
   DateTime? expiry = batch.expiryDate;
   String? discountError;
 
-  try {
-    await LedgerBottomSheet.show(
-      context: context,
-      title: language.translate('warehouse_edit_batch_title'),
-      builder: (sheetContext, setSheetState) {
-        final parsed = parseLocalizedNumber(sheetContext, percentCtrl.text);
-        final valid = parsed != null && parsed >= 1 && parsed <= 90;
-        final newPrice = valid ? (oldPrice * (100 - parsed) / 100) : oldPrice;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: qtyController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_batch_qty_label'),
-              ),
+  await LedgerBottomSheet.show(
+    context: context,
+    title: language.translate('warehouse_edit_batch_title'),
+    disposables: [qtyController, codeController, noteController, percentCtrl],
+    builder: (sheetContext, setSheetState) {
+      final parsed = parseLocalizedNumber(sheetContext, percentCtrl.text);
+      final valid = parsed != null && parsed >= 1 && parsed <= 90;
+      final newPrice = valid ? (oldPrice * (100 - parsed) / 100) : oldPrice;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: qtyController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_batch_qty_label'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: codeController,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_batch_code_label'),
-              ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: codeController,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_batch_code_label'),
             ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final picked = await showDatePicker(
-                  context: sheetContext,
-                  initialDate: expiry ?? DateTime.now(),
-                  firstDate: DateTime.now().subtract(
-                    const Duration(days: 3650),
-                  ),
-                  lastDate: DateTime.now().add(const Duration(days: 3650)),
-                );
-                if (picked != null) {
-                  setSheetState(() => expiry = picked);
-                }
-              },
-              icon: const Icon(TablerIcons.calendar, size: 18),
-              label: Text(
-                expiry == null
-                    ? language.translate('warehouse_batch_pick_expiry')
-                    : formatLocalizedDateTime(
-                        sheetContext,
-                        expiry!,
-                        style: LocalizedDateTimeStyle.date,
-                      ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: noteController,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_batch_note_label'),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              language.translate('warehouse_discount_hint'),
-              style: textStyles.captionSans.copyWith(
-                color: colors.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: percentCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              style: textStyles.bodyMono,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_discount_percent'),
-              ),
-              onChanged: (_) => setSheetState(() => discountError = null),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              language.translate(
-                'warehouse_discount_preview',
-                params: {
-                  'old': formatLocalizedNumber(sheetContext, oldPrice),
-                  'new': formatLocalizedNumber(sheetContext, newPrice),
-                },
-              ),
-              style: textStyles.captionSans,
-            ),
-            if (discountError != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                discountError!,
-                style: textStyles.captionSans.copyWith(color: colors.accentRed),
-              ),
-            ],
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              height: kLedgerModalButtonHeight,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  final percent = parseLocalizedNumber(
-                    sheetContext,
-                    percentCtrl.text,
-                  );
-                  if (percent == null || percent < 1 || percent > 90) {
-                    setSheetState(() {
-                      discountError = language.translate(
-                        'warehouse_discount_err_percent',
-                      );
-                    });
-                    return;
-                  }
-                  bloc.add(
-                    ApplyBatchDiscountRequested(
-                      batchId: batch.id,
-                      percent: percent.round(),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: sheetContext,
+                initialDate: expiry ?? DateTime.now(),
+                firstDate: DateTime.now().subtract(const Duration(days: 3650)),
+                lastDate: DateTime.now().add(const Duration(days: 3650)),
+              );
+              if (picked != null && sheetContext.mounted) {
+                setSheetState(() => expiry = picked);
+              }
+            },
+            icon: const Icon(TablerIcons.calendar, size: 18),
+            label: Text(
+              expiry == null
+                  ? language.translate('warehouse_batch_pick_expiry')
+                  : formatLocalizedDateTime(
+                      sheetContext,
+                      expiry!,
+                      style: LocalizedDateTimeStyle.date,
                     ),
-                  );
-                  Navigator.of(sheetContext).pop();
-                },
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: colors.accentAmber,
-                  side: BorderSide(
-                    color: colors.accentAmber.withValues(alpha: 0.5),
-                  ),
-                ),
-                icon: const Icon(TablerIcons.tag, size: 18),
-                label: Text(
-                  language.translate('warehouse_batch_discount_edit'),
-                ),
-              ),
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              height: kLedgerModalButtonHeight,
-              child: OutlinedButton.icon(
-                onPressed: () async {
-                  final didDelete = await _confirmDeleteBatch(context, batch);
-                  if (didDelete == true && sheetContext.mounted) {
-                    Navigator.pop(sheetContext);
-                  }
-                },
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: colors.accentRed,
-                  side: BorderSide(
-                    color: colors.accentRed.withValues(alpha: 0.5),
-                  ),
-                ),
-                icon: const Icon(TablerIcons.trash, size: 18),
-                label: Text(language.translate('common_delete')),
-              ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: noteController,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_batch_note_label'),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            language.translate('warehouse_discount_hint'),
+            style: textStyles.captionSans.copyWith(color: colors.textSecondary),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: percentCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: textStyles.bodyMono,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_discount_percent'),
+            ),
+            onChanged: (_) => setSheetState(() => discountError = null),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            language.translate(
+              'warehouse_discount_preview',
+              params: {
+                'old': formatLocalizedNumber(sheetContext, oldPrice),
+                'new': formatLocalizedNumber(sheetContext, newPrice),
+              },
+            ),
+            style: textStyles.captionSans,
+          ),
+          if (discountError != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              discountError!,
+              style: textStyles.captionSans.copyWith(color: colors.accentRed),
             ),
           ],
-        );
-      },
-      footerBuilder: (sheetContext, setSheetState) {
-        return ElevatedButton(
-          onPressed: () {
-            final qty = parseLocalizedNumber(sheetContext, qtyController.text);
-            if (qty == null || qty < 0) return;
-            bloc.add(
-              UpdateBatchRequested(
-                id: batch.id,
-                qty: qty,
-                expiryDate: expiry,
-                code: codeController.text.trim(),
-                note: noteController.text.trim(),
+          const SizedBox(height: 20),
+          SizedBox(
+            width: double.infinity,
+            height: kLedgerModalButtonHeight,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                final percent = parseLocalizedNumber(
+                  sheetContext,
+                  percentCtrl.text,
+                );
+                if (percent == null || percent < 1 || percent > 90) {
+                  setSheetState(() {
+                    discountError = language.translate(
+                      'warehouse_discount_err_percent',
+                    );
+                  });
+                  return;
+                }
+                bloc.add(
+                  ApplyBatchDiscountRequested(
+                    batchId: batch.id,
+                    percent: percent.round(),
+                  ),
+                );
+                Navigator.of(sheetContext).pop();
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colors.accentAmber,
+                side: BorderSide(
+                  color: colors.accentAmber.withValues(alpha: 0.5),
+                ),
               ),
-            );
-            Navigator.of(sheetContext).pop();
-          },
-          child: Text(language.translate('common_save')),
-        );
-      },
-    );
-  } finally {
-    qtyController.dispose();
-    codeController.dispose();
-    noteController.dispose();
-    percentCtrl.dispose();
-  }
+              icon: const Icon(TablerIcons.tag, size: 18),
+              label: Text(language.translate('warehouse_batch_discount_edit')),
+            ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: kLedgerModalButtonHeight,
+            child: OutlinedButton.icon(
+              onPressed: () async {
+                final didDelete = await _confirmDeleteBatch(
+                  sheetContext,
+                  batch,
+                  bloc: bloc,
+                );
+                if (didDelete == true && sheetContext.mounted) {
+                  Navigator.pop(sheetContext);
+                }
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: colors.accentRed,
+                side: BorderSide(
+                  color: colors.accentRed.withValues(alpha: 0.5),
+                ),
+              ),
+              icon: const Icon(TablerIcons.trash, size: 18),
+              label: Text(language.translate('common_delete')),
+            ),
+          ),
+        ],
+      );
+    },
+    footerBuilder: (sheetContext, setSheetState) {
+      return ElevatedButton(
+        onPressed: () {
+          final qty = parseLocalizedNumber(sheetContext, qtyController.text);
+          if (qty == null || qty < 0) return;
+          bloc.add(
+            UpdateBatchRequested(
+              id: batch.id,
+              qty: qty,
+              expiryDate: expiry,
+              code: codeController.text.trim(),
+              note: noteController.text.trim(),
+            ),
+          );
+          Navigator.of(sheetContext).pop();
+        },
+        child: Text(language.translate('common_save')),
+      );
+    },
+  );
 }
 
 Future<void> _showAddBatchDialog(BuildContext context) async {
@@ -3155,111 +3177,118 @@ Future<void> _showAddBatchDialog(BuildContext context) async {
   final noteController = TextEditingController();
   DateTime? expiry;
 
-  try {
-    await LedgerBottomSheet.show(
-      context: context,
-      title: language.translate('warehouse_add_batch_title'),
-      builder: (sheetContext, setSheetState) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ExpansibleWidget<String>.selection(
-              title: Text(language.translate('warehouse_batch_product')),
-              items: state.products.map((p) => p.id).toList(),
-              selectedValue: productId,
-              itemLabelBuilder: (id) {
-                final p = state.products.firstWhere((e) => e.id == id);
-                return p.name;
-              },
-              onSelected: (id) => setSheetState(() => productId = id),
+  await LedgerBottomSheet.show(
+    context: context,
+    title: language.translate('warehouse_add_batch_title'),
+    disposables: [qtyController, codeController, noteController],
+    builder: (sheetContext, setSheetState) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ExpansibleWidget<String>.selection(
+            title: Text(language.translate('warehouse_batch_product')),
+            items: state.products.map((p) => p.id).toList(),
+            selectedValue: productId,
+            itemLabelBuilder: (id) {
+              final p = state.products.firstWhere((e) => e.id == id);
+              return p.name;
+            },
+            onSelected: (id) => setSheetState(() => productId = id),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: qtyController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_batch_qty_label'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: qtyController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_batch_qty_label'),
-              ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: codeController,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_batch_code_label'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: codeController,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_batch_code_label'),
-              ),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final picked = await showDatePicker(
+                context: sheetContext,
+                initialDate:
+                    expiry ?? DateTime.now().add(const Duration(days: 30)),
+                firstDate: DateTime.now().subtract(const Duration(days: 1)),
+                lastDate: DateTime.now().add(const Duration(days: 3650)),
+              );
+              if (picked != null && sheetContext.mounted) {
+                setSheetState(() => expiry = picked);
+              }
+            },
+            icon: const Icon(TablerIcons.calendar, size: 18),
+            label: Text(
+              expiry == null
+                  ? language.translate('warehouse_batch_pick_expiry')
+                  : formatLocalizedDateTime(
+                      sheetContext,
+                      expiry!,
+                      style: LocalizedDateTimeStyle.date,
+                    ),
             ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () async {
-                final picked = await showDatePicker(
-                  context: sheetContext,
-                  initialDate:
-                      expiry ?? DateTime.now().add(const Duration(days: 30)),
-                  firstDate: DateTime.now().subtract(const Duration(days: 1)),
-                  lastDate: DateTime.now().add(const Duration(days: 3650)),
-                );
-                if (picked != null) {
-                  setSheetState(() => expiry = picked);
-                }
-              },
-              icon: const Icon(TablerIcons.calendar, size: 18),
-              label: Text(
-                expiry == null
-                    ? language.translate('warehouse_batch_pick_expiry')
-                    : formatLocalizedDateTime(
-                        sheetContext,
-                        expiry!,
-                        style: LocalizedDateTimeStyle.date,
-                      ),
-              ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: noteController,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_batch_note_label'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: noteController,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_batch_note_label'),
-              ),
-            ),
-            const SizedBox(height: 20),
-            ElevatedButton(
-              onPressed: () {
-                final qty = parseLocalizedNumber(
-                  sheetContext,
-                  qtyController.text,
-                );
-                if (productId == null || qty == null || qty <= 0) return;
-                bloc.add(
-                  CreateBatchRequested(
-                    productId: productId!,
-                    qty: qty,
-                    expiryDate: expiry,
-                    code: codeController.text.trim().isEmpty
-                        ? null
-                        : codeController.text.trim(),
-                    note: noteController.text.trim().isEmpty
-                        ? null
-                        : noteController.text.trim(),
-                  ),
-                );
-                Navigator.of(sheetContext).pop();
-              },
-              child: Text(language.translate('common_save')),
-            ),
-          ],
-        );
-      },
-    );
-  } finally {
-    qtyController.dispose();
-    codeController.dispose();
-    noteController.dispose();
-  }
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: () {
+              final qty = parseLocalizedNumber(
+                sheetContext,
+                qtyController.text,
+              );
+              if (productId == null || qty == null || qty <= 0) return;
+              bloc.add(
+                CreateBatchRequested(
+                  productId: productId!,
+                  qty: qty,
+                  expiryDate: expiry,
+                  code: codeController.text.trim().isEmpty
+                      ? null
+                      : codeController.text.trim(),
+                  note: noteController.text.trim().isEmpty
+                      ? null
+                      : noteController.text.trim(),
+                ),
+              );
+              Navigator.of(sheetContext).pop();
+            },
+            child: Text(language.translate('common_save')),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 Future<void> _showAddProductDialog(BuildContext context) async {
   final language = context.read<LanguageCubit>();
+  final warehouseBloc = context.read<WarehouseBloc>();
+  final warehouseRepo = context.read<WarehouseRepository>();
+  var categories = <ProductCategory>[];
+  String? categoryId;
+  String? imageUrl;
+
+  try {
+    categories = await warehouseRepo.getCategories();
+  } catch (e, st) {
+    // Category is optional; the product form still saves without it.
+    AppErrorReporter.reportOptional(e, st, context: 'warehouse_categories');
+  }
+  if (!context.mounted) return;
+
   final nameController = TextEditingController();
   final barcodeController = TextEditingController();
   final skuController = TextEditingController();
@@ -3280,214 +3309,207 @@ Future<void> _showAddProductDialog(BuildContext context) async {
   final stockController = TextEditingController(text: '0');
   final minStockController = TextEditingController();
   final categoryNameController = TextEditingController();
-  var categories = <ProductCategory>[];
-  String? categoryId;
-  String? imageUrl;
 
-  try {
-    try {
-      categories = await context.read<WarehouseRepository>().getCategories();
-    } catch (e, st) {
-      // Category is optional; the product form still saves without it.
-      AppErrorReporter.reportOptional(e, st, context: 'warehouse_categories');
-    }
-    if (!context.mounted) return;
-    await LedgerBottomSheet.show(
-      context: context,
-      title: language.translate('warehouse_add_product_title'),
-      builder: (context, setSheetState) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LedgerScanCapture(
-              barcode: barcodeController,
-              barcodeFocus: barcodeFocus,
-              name: nameController,
-              nameFocus: nameFocus,
-              anywhere: true,
-              focusBarcodeOnStart: true,
-              fields: [
-                ScanField(barcodeFocus, barcodeController),
-                ScanField(nameFocus, nameController),
-                ScanField(skuFocus, skuController),
-                ScanField(unitFocus, unitController),
-                ScanField(priceFocus, priceController),
-                ScanField(costFocus, costController),
-                ScanField(stockFocus, stockController),
-                ScanField(minStockFocus, minStockController),
-                ScanField(categoryNameFocus, categoryNameController),
-              ],
-            ),
-            TextField(
-              controller: barcodeController,
-              focusNode: barcodeFocus,
-              textInputAction: TextInputAction.next,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_barcode_label'),
-                suffixIcon: IconButton(
-                  tooltip: language.translate('scan_barcode_title'),
-                  onPressed: () async {
-                    final code = await LedgerBarcodeScanner.open(context);
-                    if (code == null || code.isEmpty) return;
-                    barcodeController.text = code;
-                    nameFocus.requestFocus();
-                  },
-                  icon: Icon(TablerIcons.barcode, color: context.colors.brand),
+  await LedgerBottomSheet.show(
+    context: context,
+    title: language.translate('warehouse_add_product_title'),
+    disposables: [
+      nameController,
+      barcodeController,
+      skuController,
+      unitController,
+      priceController,
+      costController,
+      stockController,
+      minStockController,
+      categoryNameController,
+      nameFocus,
+      barcodeFocus,
+      skuFocus,
+      unitFocus,
+      priceFocus,
+      costFocus,
+      stockFocus,
+      minStockFocus,
+      categoryNameFocus,
+    ],
+    builder: (sheetContext, setSheetState) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LedgerScanCapture(
+            barcode: barcodeController,
+            barcodeFocus: barcodeFocus,
+            name: nameController,
+            nameFocus: nameFocus,
+            anywhere: true,
+            focusBarcodeOnStart: true,
+            fields: [
+              ScanField(barcodeFocus, barcodeController),
+              ScanField(nameFocus, nameController),
+              ScanField(skuFocus, skuController),
+              ScanField(unitFocus, unitController),
+              ScanField(priceFocus, priceController),
+              ScanField(costFocus, costController),
+              ScanField(stockFocus, stockController),
+              ScanField(minStockFocus, minStockController),
+              ScanField(categoryNameFocus, categoryNameController),
+            ],
+          ),
+          TextField(
+            controller: barcodeController,
+            focusNode: barcodeFocus,
+            textInputAction: TextInputAction.next,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_barcode_label'),
+              suffixIcon: IconButton(
+                tooltip: language.translate('scan_barcode_title'),
+                onPressed: () async {
+                  final code = await LedgerBarcodeScanner.open(sheetContext);
+                  if (code == null || code.isEmpty || !sheetContext.mounted) {
+                    return;
+                  }
+                  barcodeController.text = code;
+                  nameFocus.requestFocus();
+                },
+                icon: Icon(
+                  TablerIcons.barcode,
+                  color: sheetContext.colors.brand,
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: nameController,
-              focusNode: nameFocus,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_product_name'),
-              ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: nameController,
+            focusNode: nameFocus,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_product_name'),
             ),
-            const SizedBox(height: 12),
-            _CategoryEditor(
-              categories: categories,
-              categoryId: categoryId,
-              nameController: categoryNameController,
-              nameFocus: categoryNameFocus,
-              onChanged: (next, id) => setSheetState(() {
-                categories = next;
-                categoryId = id;
-              }),
+          ),
+          const SizedBox(height: 12),
+          _CategoryEditor(
+            categories: categories,
+            categoryId: categoryId,
+            nameController: categoryNameController,
+            nameFocus: categoryNameFocus,
+            onChanged: (next, id) => setSheetState(() {
+              categories = next;
+              categoryId = id;
+            }),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: skuController,
+            focusNode: skuFocus,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_product_sku_label'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: skuController,
-              focusNode: skuFocus,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_product_sku_label'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: unitController,
-                    focusNode: unitFocus,
-                    decoration: InputDecoration(
-                      labelText: language.translate('warehouse_unit_label'),
-                    ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: unitController,
+                  focusNode: unitFocus,
+                  decoration: InputDecoration(
+                    labelText: language.translate('warehouse_unit_label'),
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: priceController,
-                    focusNode: priceFocus,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: InputDecoration(
-                      labelText: language.translate('warehouse_price_label'),
-                    ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: priceController,
+                  focusNode: priceFocus,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: language.translate('warehouse_price_label'),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: costController,
-              focusNode: costFocus,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
               ),
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_cost_price_label'),
-                hintText: language.translate('warehouse_cost_price_hint'),
-              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: costController,
+            focusNode: costFocus,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_cost_price_label'),
+              hintText: language.translate('warehouse_cost_price_hint'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: stockController,
-              focusNode: stockFocus,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_initial_stock'),
-              ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: stockController,
+            focusNode: stockFocus,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_initial_stock'),
             ),
-            const SizedBox(height: 12),
-            _MinStockPhoto(
-              minStock: minStockController,
-              minStockFocus: minStockFocus,
-              imageUrl: imageUrl,
-              onImage: (url) => setSheetState(() => imageUrl = url),
-            ),
-          ],
-        );
-      },
-      footerBuilder: (context, setSheetState) {
-        return ElevatedButton(
-          onPressed: () {
-            final name = nameController.text.trim();
-            final price =
-                parseLocalizedNumber(context, priceController.text) ?? 0.0;
-            final cost = parseLocalizedNumber(context, costController.text);
-            final stock =
-                parseLocalizedNumber(context, stockController.text) ?? 0.0;
+          ),
+          const SizedBox(height: 12),
+          _MinStockPhoto(
+            minStock: minStockController,
+            minStockFocus: minStockFocus,
+            imageUrl: imageUrl,
+            onImage: (url) => setSheetState(() => imageUrl = url),
+          ),
+        ],
+      );
+    },
+    footerBuilder: (sheetContext, setSheetState) {
+      return ElevatedButton(
+        onPressed: () {
+          final name = nameController.text.trim();
+          final price =
+              parseLocalizedNumber(sheetContext, priceController.text) ?? 0.0;
+          final cost = parseLocalizedNumber(sheetContext, costController.text);
+          final stock =
+              parseLocalizedNumber(sheetContext, stockController.text) ?? 0.0;
 
-            if (name.isEmpty) return;
-            final minStock = _readOptionalMinStock(context, minStockController);
-            if (minStock == null && minStockController.text.trim().isNotEmpty) {
-              return;
-            }
+          if (name.isEmpty) return;
+          final minStock = _readOptionalMinStock(
+            sheetContext,
+            minStockController,
+          );
+          if (minStock == null && minStockController.text.trim().isNotEmpty) {
+            return;
+          }
 
-            context.read<WarehouseBloc>().add(
-              CreateProductRequested(
-                WarehouseProduct(
-                  id: '',
-                  name: name,
-                  sku: skuController.text.trim(),
-                  barcode: barcodeController.text.trim().isEmpty
-                      ? null
-                      : barcodeController.text.trim(),
-                  categoryId: categoryId,
-                  categoryName: categories
-                      .where((c) => c.id == categoryId)
-                      .map((c) => c.name)
-                      .firstOrNull,
-                  minStock: minStock,
-                  imageUrl: imageUrl,
-                  unit: unitController.text.trim(),
-                  price: price,
-                  costPrice: cost,
-                  stockQty: stock,
-                ),
+          warehouseBloc.add(
+            CreateProductRequested(
+              WarehouseProduct(
+                id: '',
+                name: name,
+                sku: skuController.text.trim(),
+                barcode: barcodeController.text.trim().isEmpty
+                    ? null
+                    : barcodeController.text.trim(),
+                categoryId: categoryId,
+                categoryName: categories
+                    .where((c) => c.id == categoryId)
+                    .map((c) => c.name)
+                    .firstOrNull,
+                minStock: minStock,
+                imageUrl: imageUrl,
+                unit: unitController.text.trim(),
+                price: price,
+                costPrice: cost,
+                stockQty: stock,
               ),
-            );
-            Navigator.pop(context);
-          },
-          child: Text(language.translate('common_create')),
-        );
-      },
-    );
-  } finally {
-    nameController.dispose();
-    barcodeController.dispose();
-    skuController.dispose();
-    unitController.dispose();
-    priceController.dispose();
-    costController.dispose();
-    stockController.dispose();
-    minStockController.dispose();
-    categoryNameController.dispose();
-    nameFocus.dispose();
-    barcodeFocus.dispose();
-    skuFocus.dispose();
-    unitFocus.dispose();
-    priceFocus.dispose();
-    costFocus.dispose();
-    stockFocus.dispose();
-    minStockFocus.dispose();
-    categoryNameFocus.dispose();
-  }
+            ),
+          );
+          Navigator.pop(sheetContext);
+        },
+        child: Text(language.translate('common_create')),
+      );
+    },
+  );
 }
 
 Future<void> _showEditProductSheet(
@@ -3495,12 +3517,26 @@ Future<void> _showEditProductSheet(
   WarehouseProduct product,
 ) async {
   final language = context.read<LanguageCubit>();
+  final warehouseBloc = context.read<WarehouseBloc>();
+  final warehouseRepo = context.read<WarehouseRepository>();
   final colors = context.colors;
   final textStyles = context.textStyles;
   final authState = context.read<AuthBloc>().state;
   final canManage =
       authState is AuthAuthenticated &&
       authState.role.canManage(AppCapability.warehouse);
+
+  var categories = <ProductCategory>[];
+  var categoryId = product.categoryId;
+  var imageUrl = product.imageUrl;
+
+  try {
+    categories = await warehouseRepo.getCategories();
+  } catch (e, st) {
+    // Category is optional; the product form still saves without it.
+    AppErrorReporter.reportOptional(e, st, context: 'warehouse_categories');
+  }
+  if (!context.mounted) return;
 
   final nameController = TextEditingController(text: product.name);
   final barcodeController = TextEditingController(text: product.barcode ?? '');
@@ -3524,277 +3560,270 @@ Future<void> _showEditProductSheet(
   final categoryNameController = TextEditingController();
   final minStockFocus = FocusNode();
   final categoryNameFocus = FocusNode();
-  var categories = <ProductCategory>[];
-  var categoryId = product.categoryId;
-  var imageUrl = product.imageUrl;
 
-  try {
-    try {
-      categories = await context.read<WarehouseRepository>().getCategories();
-    } catch (e, st) {
-      // Category is optional; the product form still saves without it.
-      AppErrorReporter.reportOptional(e, st, context: 'warehouse_categories');
-    }
-    if (!context.mounted) return;
-    await LedgerBottomSheet.show(
-      context: context,
-      title: language.translate('warehouse_edit_product_title'),
-      builder: (context, setSheetState) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LedgerScanCapture(
-              barcode: barcodeController,
-              barcodeFocus: barcodeFocus,
-              name: nameController,
-              nameFocus: nameFocus,
-              anywhere: false,
-              fields: [
-                ScanField(barcodeFocus, barcodeController),
-                ScanField(nameFocus, nameController),
-                ScanField(minStockFocus, minStockController),
-                ScanField(categoryNameFocus, categoryNameController),
-              ],
-            ),
-            TextField(
-              controller: barcodeController,
-              focusNode: barcodeFocus,
-              textInputAction: TextInputAction.next,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_barcode_label'),
-                suffixIcon: IconButton(
-                  tooltip: language.translate('scan_barcode_title'),
-                  onPressed: () async {
-                    final code = await LedgerBarcodeScanner.open(context);
-                    if (code == null || code.isEmpty) return;
-                    barcodeController.text = code;
-                    nameFocus.requestFocus();
-                  },
-                  icon: Icon(TablerIcons.barcode, color: context.colors.brand),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: nameController,
-              focusNode: nameFocus,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_product_name'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _CategoryEditor(
-              categories: categories,
-              categoryId: categoryId,
-              selectedName: product.categoryName,
-              nameController: categoryNameController,
-              nameFocus: categoryNameFocus,
-              onChanged: (next, id) => setSheetState(() {
-                categories = next;
-                categoryId = id;
-              }),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: skuController,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_sku'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: unitController,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_unit'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: priceController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_price'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: costController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_cost_price_label'),
-                hintText: language.translate('warehouse_cost_price_hint'),
-              ),
-            ),
-            const SizedBox(height: 12),
-            _MinStockPhoto(
-              minStock: minStockController,
-              minStockFocus: minStockFocus,
-              imageUrl: imageUrl,
-              onImage: (url) => setSheetState(() => imageUrl = url),
-            ),
-            const SizedBox(height: 20),
-            if (canManage &&
-                (product.barcode == null || product.barcode!.isEmpty)) ...[
-              SizedBox(
-                width: double.infinity,
-                height: kLedgerModalButtonHeight,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    context.read<WarehouseBloc>().add(
-                      AssignProductBarcodeRequested(productId: product.id),
-                    );
-                    Navigator.pop(context);
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colors.brand,
-                    side: BorderSide(color: colors.border),
-                  ),
-                  icon: const Icon(TablerIcons.barcode, size: 18),
-                  label: Text(language.translate('warehouse_assign_barcode')),
-                ),
-              ),
-              const SizedBox(height: 12),
+  await LedgerBottomSheet.show(
+    context: context,
+    title: language.translate('warehouse_edit_product_title'),
+    disposables: [
+      nameController,
+      barcodeController,
+      skuController,
+      unitController,
+      priceController,
+      costController,
+      nameFocus,
+      barcodeFocus,
+      minStockController,
+      categoryNameController,
+      minStockFocus,
+      categoryNameFocus,
+    ],
+    builder: (sheetContext, setSheetState) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LedgerScanCapture(
+            barcode: barcodeController,
+            barcodeFocus: barcodeFocus,
+            name: nameController,
+            nameFocus: nameFocus,
+            anywhere: false,
+            fields: [
+              ScanField(barcodeFocus, barcodeController),
+              ScanField(nameFocus, nameController),
+              ScanField(minStockFocus, minStockController),
+              ScanField(categoryNameFocus, categoryNameController),
             ],
-            if (canManage) ...[
-              SizedBox(
-                width: double.infinity,
-                height: kLedgerModalButtonHeight,
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    final didZeroOut = await _confirmZeroOut(context, product);
-                    if (didZeroOut == true && context.mounted) {
-                      Navigator.pop(context);
-                    }
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colors.accentAmber,
-                    side: BorderSide(
-                      color: colors.accentAmber.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  icon: const Icon(TablerIcons.circle_off, size: 18),
-                  label: Text(language.translate('warehouse_zero_out')),
+          ),
+          TextField(
+            controller: barcodeController,
+            focusNode: barcodeFocus,
+            textInputAction: TextInputAction.next,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_barcode_label'),
+              suffixIcon: IconButton(
+                tooltip: language.translate('scan_barcode_title'),
+                onPressed: () async {
+                  final code = await LedgerBarcodeScanner.open(sheetContext);
+                  if (code == null || code.isEmpty || !sheetContext.mounted) {
+                    return;
+                  }
+                  barcodeController.text = code;
+                  nameFocus.requestFocus();
+                },
+                icon: Icon(
+                  TablerIcons.barcode,
+                  color: sheetContext.colors.brand,
                 ),
               ),
-              const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                height: kLedgerModalButtonHeight,
-                child: OutlinedButton.icon(
-                  onPressed: () async {
-                    final didDelete = await _confirmDeleteProduct(
-                      context,
-                      product,
-                    );
-                    if (didDelete == true && context.mounted) {
-                      Navigator.pop(context);
-                    }
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colors.accentRed,
-                    side: BorderSide(
-                      color: colors.accentRed.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  icon: const Icon(TablerIcons.trash, size: 18),
-                  label: Text(language.translate('common_delete')),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: nameController,
+            focusNode: nameFocus,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_product_name'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _CategoryEditor(
+            categories: categories,
+            categoryId: categoryId,
+            selectedName: product.categoryName,
+            nameController: categoryNameController,
+            nameFocus: categoryNameFocus,
+            onChanged: (next, id) => setSheetState(() {
+              categories = next;
+              categoryId = id;
+            }),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: skuController,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_sku'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: unitController,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_unit'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: priceController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_price'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: costController,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_cost_price_label'),
+              hintText: language.translate('warehouse_cost_price_hint'),
+            ),
+          ),
+          const SizedBox(height: 12),
+          _MinStockPhoto(
+            minStock: minStockController,
+            minStockFocus: minStockFocus,
+            imageUrl: imageUrl,
+            onImage: (url) => setSheetState(() => imageUrl = url),
+          ),
+          const SizedBox(height: 20),
+          if (canManage &&
+              (product.barcode == null || product.barcode!.isEmpty)) ...[
+            SizedBox(
+              width: double.infinity,
+              height: kLedgerModalButtonHeight,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  warehouseBloc.add(
+                    AssignProductBarcodeRequested(productId: product.id),
+                  );
+                  Navigator.pop(sheetContext);
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colors.brand,
+                  side: BorderSide(color: colors.border),
                 ),
+                icon: const Icon(TablerIcons.barcode, size: 18),
+                label: Text(language.translate('warehouse_assign_barcode')),
               ),
-            ],
+            ),
+            const SizedBox(height: 12),
           ],
-        );
-      },
-      footerBuilder: (sheetContext, setSheetState) {
-        return ElevatedButton(
-          onPressed: () {
-            final name = nameController.text.trim();
-            if (name.isEmpty) return;
-            final price =
-                parseLocalizedNumber(
-                  sheetContext,
-                  priceController.text.trim(),
-                ) ??
-                product.price;
-            final minStock = _readOptionalMinStock(
-              sheetContext,
-              minStockController,
-            );
-            if (minStock == null && minStockController.text.trim().isNotEmpty) {
-              return;
-            }
-            final categoryName = categories
-                .where((c) => c.id == categoryId)
-                .map((c) => c.name)
-                .firstOrNull;
-            context.read<WarehouseBloc>().add(
-              UpdateProductRequested(
-                product.copyWith(
-                  name: name,
-                  sku: skuController.text.trim().isEmpty
-                      ? null
-                      : skuController.text.trim(),
-                  barcode: barcodeController.text.trim().isEmpty
-                      ? null
-                      : barcodeController.text.trim(),
-                  clearBarcode: barcodeController.text.trim().isEmpty,
-                  categoryId: categoryId,
-                  categoryName: categoryName ?? product.categoryName,
-                  clearCategory: categoryId == null,
-                  minStock: minStock,
-                  clearMinStock: minStock == null,
-                  imageUrl: imageUrl,
-                  clearImage: imageUrl == null || imageUrl!.isEmpty,
-                  unit: unitController.text.trim().isEmpty
-                      ? product.unit
-                      : unitController.text.trim(),
-                  price: price,
-                  costPrice: parseLocalizedNumber(
+          if (canManage) ...[
+            SizedBox(
+              width: double.infinity,
+              height: kLedgerModalButtonHeight,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  final didZeroOut = await _confirmZeroOut(
                     sheetContext,
-                    costController.text,
+                    product,
+                    bloc: warehouseBloc,
+                  );
+                  if (didZeroOut == true && sheetContext.mounted) {
+                    Navigator.pop(sheetContext);
+                  }
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colors.accentAmber,
+                  side: BorderSide(
+                    color: colors.accentAmber.withValues(alpha: 0.5),
                   ),
                 ),
+                icon: const Icon(TablerIcons.circle_off, size: 18),
+                label: Text(language.translate('warehouse_zero_out')),
               ),
-            );
-            Navigator.pop(sheetContext);
-          },
-          child: Text(language.translate('common_save')),
-        );
-      },
-    );
-  } finally {
-    nameController.dispose();
-    barcodeController.dispose();
-    skuController.dispose();
-    unitController.dispose();
-    priceController.dispose();
-    costController.dispose();
-    nameFocus.dispose();
-    barcodeFocus.dispose();
-    minStockController.dispose();
-    categoryNameController.dispose();
-    minStockFocus.dispose();
-    categoryNameFocus.dispose();
-  }
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: kLedgerModalButtonHeight,
+              child: OutlinedButton.icon(
+                onPressed: () async {
+                  final didDelete = await _confirmDeleteProduct(
+                    sheetContext,
+                    product,
+                    bloc: warehouseBloc,
+                  );
+                  if (didDelete == true && sheetContext.mounted) {
+                    Navigator.pop(sheetContext);
+                  }
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colors.accentRed,
+                  side: BorderSide(
+                    color: colors.accentRed.withValues(alpha: 0.5),
+                  ),
+                ),
+                icon: const Icon(TablerIcons.trash, size: 18),
+                label: Text(language.translate('common_delete')),
+              ),
+            ),
+          ],
+        ],
+      );
+    },
+    footerBuilder: (sheetContext, setSheetState) {
+      return ElevatedButton(
+        onPressed: () {
+          final name = nameController.text.trim();
+          if (name.isEmpty) return;
+          final price =
+              parseLocalizedNumber(sheetContext, priceController.text.trim()) ??
+              product.price;
+          final minStock = _readOptionalMinStock(
+            sheetContext,
+            minStockController,
+          );
+          if (minStock == null && minStockController.text.trim().isNotEmpty) {
+            return;
+          }
+          final categoryName = categories
+              .where((c) => c.id == categoryId)
+              .map((c) => c.name)
+              .firstOrNull;
+          warehouseBloc.add(
+            UpdateProductRequested(
+              product.copyWith(
+                name: name,
+                sku: skuController.text.trim().isEmpty
+                    ? null
+                    : skuController.text.trim(),
+                barcode: barcodeController.text.trim().isEmpty
+                    ? null
+                    : barcodeController.text.trim(),
+                clearBarcode: barcodeController.text.trim().isEmpty,
+                categoryId: categoryId,
+                categoryName: categoryName ?? product.categoryName,
+                clearCategory: categoryId == null,
+                minStock: minStock,
+                clearMinStock: minStock == null,
+                imageUrl: imageUrl,
+                clearImage: imageUrl == null || imageUrl!.isEmpty,
+                unit: unitController.text.trim().isEmpty
+                    ? product.unit
+                    : unitController.text.trim(),
+                price: price,
+                costPrice: parseLocalizedNumber(
+                  sheetContext,
+                  costController.text,
+                ),
+              ),
+            ),
+          );
+          Navigator.pop(sheetContext);
+        },
+        child: Text(language.translate('common_save')),
+      );
+    },
+  );
 }
 
 Future<bool?> _confirmDeleteProduct(
   BuildContext context,
-  WarehouseProduct product,
-) async {
+  WarehouseProduct product, {
+  WarehouseBloc? bloc,
+}) async {
   final language = context.read<LanguageCubit>();
   final colors = context.colors;
   final textStyles = context.textStyles;
-  final bloc = context.read<WarehouseBloc>();
+  final targetBloc = bloc ?? context.read<WarehouseBloc>();
 
   return LedgerBottomSheet.show<bool>(
     context: context,
@@ -3816,7 +3845,7 @@ Future<bool?> _confirmDeleteProduct(
             height: kLedgerModalButtonHeight,
             child: ElevatedButton(
               onPressed: () {
-                bloc.add(DeleteProductRequested(product.id));
+                targetBloc.add(DeleteProductRequested(product.id));
                 Navigator.pop(ctx, true);
               },
               style: ElevatedButton.styleFrom(
@@ -3852,12 +3881,13 @@ Future<bool?> _confirmDeleteProduct(
 
 Future<bool?> _confirmDeleteBatch(
   BuildContext context,
-  WarehouseBatch batch,
-) async {
+  WarehouseBatch batch, {
+  WarehouseBloc? bloc,
+}) async {
   final language = context.read<LanguageCubit>();
   final colors = context.colors;
   final textStyles = context.textStyles;
-  final bloc = context.read<WarehouseBloc>();
+  final targetBloc = bloc ?? context.read<WarehouseBloc>();
 
   return LedgerBottomSheet.show<bool>(
     context: context,
@@ -3882,7 +3912,7 @@ Future<bool?> _confirmDeleteBatch(
             height: kLedgerModalButtonHeight,
             child: ElevatedButton(
               onPressed: () {
-                bloc.add(DeleteBatchRequested(batch.id));
+                targetBloc.add(DeleteBatchRequested(batch.id));
                 Navigator.pop(ctx, true);
               },
               style: ElevatedButton.styleFrom(
@@ -3918,12 +3948,13 @@ Future<bool?> _confirmDeleteBatch(
 
 Future<bool?> _confirmZeroOut(
   BuildContext context,
-  WarehouseProduct product,
-) async {
+  WarehouseProduct product, {
+  WarehouseBloc? bloc,
+}) async {
   final language = context.read<LanguageCubit>();
   final colors = context.colors;
   final textStyles = context.textStyles;
-  final bloc = context.read<WarehouseBloc>();
+  final targetBloc = bloc ?? context.read<WarehouseBloc>();
 
   return LedgerBottomSheet.show<bool>(
     context: context,
@@ -3945,7 +3976,7 @@ Future<bool?> _confirmZeroOut(
             height: kLedgerModalButtonHeight,
             child: ElevatedButton(
               onPressed: () {
-                bloc.add(ZeroOutProductRequested(product.id));
+                targetBloc.add(ZeroOutProductRequested(product.id));
                 Navigator.pop(ctx, true);
               },
               style: ElevatedButton.styleFrom(
@@ -4041,162 +4072,156 @@ Future<void> _showAddMovementDialog(BuildContext context) async {
   final amountController = TextEditingController();
   final noteController = TextEditingController();
 
-  try {
-    await LedgerBottomSheet.show(
-      context: context,
-      title: language.translate('warehouse_movement_title'),
-      builder: (context, setSheetState) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Переключатель направления движения
-            Row(
-              children: [
-                Expanded(
-                  child: _buildMovementTypeButton(
-                    context,
-                    language.translate('warehouse_movement_purchase'),
-                    'income',
-                    colors.accentGreen,
-                    direction,
-                    (val) {
-                      setSheetState(() {
-                        direction = val;
-                      });
-                    },
+  await LedgerBottomSheet.show(
+    context: context,
+    title: language.translate('warehouse_movement_title'),
+    disposables: [qtyController, amountController, noteController],
+    builder: (context, setSheetState) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Переключатель направления движения
+          Row(
+            children: [
+              Expanded(
+                child: _buildMovementTypeButton(
+                  context,
+                  language.translate('warehouse_movement_purchase'),
+                  'income',
+                  colors.accentGreen,
+                  direction,
+                  (val) {
+                    setSheetState(() {
+                      direction = val;
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _buildMovementTypeButton(
+                  context,
+                  language.translate('warehouse_movement_sale'),
+                  'expense',
+                  colors.accentRed,
+                  direction,
+                  (val) {
+                    setSheetState(() {
+                      direction = val;
+                    });
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+
+          // Товар
+          Text(
+            language.translate('warehouse_product'),
+            style: textStyles.bodySans.copyWith(fontWeight: FontWeight.w500),
+          ),
+          const SizedBox(height: 8),
+          ExpansibleWidget<WarehouseProduct?>.selection(
+            cardPadding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 4,
+            ),
+            title: Text(
+              selectedProduct == null
+                  ? language.translate('warehouse_select_product')
+                  : productOptionLabel(selectedProduct!),
+              style: textStyles.bodySans,
+            ),
+            items: state.products,
+            selectedValue: selectedProduct,
+            itemLabelBuilder: (p) => p == null ? '' : productOptionLabel(p),
+            onSelected: (p) {
+              setSheetState(() {
+                selectedProduct = p;
+              });
+            },
+          ),
+          const SizedBox(height: 16),
+
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: qtyController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: language.translate('warehouse_quantity_label'),
+                    hintText: language.translate('warehouse_quantity_hint'),
+                  ),
+                  onChanged: (val) {
+                    final qty = parseLocalizedNumber(context, val) ?? 0.0;
+                    final price = selectedProduct?.price ?? 0.0;
+                    amountController.text = formatLocalizedNumber(
+                      context,
+                      qty * price,
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                      useGrouping: false,
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: amountController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: language.translate(
+                      'warehouse_optional_amount_label',
+                    ),
+                    hintText: language.translate('warehouse_amount_hint'),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildMovementTypeButton(
-                    context,
-                    language.translate('warehouse_movement_sale'),
-                    'expense',
-                    colors.accentRed,
-                    direction,
-                    (val) {
-                      setSheetState(() {
-                        direction = val;
-                      });
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // Товар
-            Text(
-              language.translate('warehouse_product'),
-              style: textStyles.bodySans.copyWith(fontWeight: FontWeight.w500),
-            ),
-            const SizedBox(height: 8),
-            ExpansibleWidget<WarehouseProduct?>.selection(
-              cardPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 4,
               ),
-              title: Text(
-                selectedProduct == null
-                    ? language.translate('warehouse_select_product')
-                    : productOptionLabel(selectedProduct!),
-                style: textStyles.bodySans,
-              ),
-              items: state.products,
-              selectedValue: selectedProduct,
-              itemLabelBuilder: (p) => p == null ? '' : productOptionLabel(p),
-              onSelected: (p) {
-                setSheetState(() {
-                  selectedProduct = p;
-                });
-              },
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: noteController,
+            decoration: InputDecoration(
+              labelText: language.translate('warehouse_note_label'),
+              hintText: language.translate('warehouse_note_hint'),
             ),
-            const SizedBox(height: 16),
+          ),
+        ],
+      );
+    },
+    footerBuilder: (context, setSheetState) {
+      return ElevatedButton(
+        onPressed: () {
+          final qty = parseLocalizedNumber(context, qtyController.text) ?? 0.0;
+          final amount =
+              parseLocalizedNumber(context, amountController.text) ?? 0.0;
+          final prodId = selectedProduct?.id;
 
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: qtyController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: InputDecoration(
-                      labelText: language.translate('warehouse_quantity_label'),
-                      hintText: language.translate('warehouse_quantity_hint'),
-                    ),
-                    onChanged: (val) {
-                      final qty = parseLocalizedNumber(context, val) ?? 0.0;
-                      final price = selectedProduct?.price ?? 0.0;
-                      amountController.text = formatLocalizedNumber(
-                        context,
-                        qty * price,
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                        useGrouping: false,
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextField(
-                    controller: amountController,
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    decoration: InputDecoration(
-                      labelText: language.translate(
-                        'warehouse_optional_amount_label',
-                      ),
-                      hintText: language.translate('warehouse_amount_hint'),
-                    ),
-                  ),
-                ),
-              ],
+          if (qty <= 0 || prodId == null) return;
+
+          warehouseBloc.add(
+            CreateMovementRequested(
+              productId: prodId,
+              direction: direction,
+              qty: qty,
+              amount: amount,
+              note: noteController.text.trim(),
             ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: noteController,
-              decoration: InputDecoration(
-                labelText: language.translate('warehouse_note_label'),
-                hintText: language.translate('warehouse_note_hint'),
-              ),
-            ),
-          ],
-        );
-      },
-      footerBuilder: (context, setSheetState) {
-        return ElevatedButton(
-          onPressed: () {
-            final qty =
-                parseLocalizedNumber(context, qtyController.text) ?? 0.0;
-            final amount =
-                parseLocalizedNumber(context, amountController.text) ?? 0.0;
-            final prodId = selectedProduct?.id;
-
-            if (qty <= 0 || prodId == null) return;
-
-            warehouseBloc.add(
-              CreateMovementRequested(
-                productId: prodId,
-                direction: direction,
-                qty: qty,
-                amount: amount,
-                note: noteController.text.trim(),
-              ),
-            );
-            Navigator.pop(context);
-          },
-          child: Text(language.translate('warehouse_record')),
-        );
-      },
-    );
-  } finally {
-    qtyController.dispose();
-    amountController.dispose();
-    noteController.dispose();
-  }
+          );
+          Navigator.pop(context);
+        },
+        child: Text(language.translate('warehouse_record')),
+      );
+    },
+  );
 }
 
 void _showPrintLabelsBottomSheet(
@@ -4551,13 +4576,14 @@ class _MinStockPhotoState extends State<_MinStockPhoto> {
   Future<void> _pick() async {
     if (_uploading) return;
     final picked = await FilePicker.platform.pickFiles(type: FileType.image);
-    final path = picked?.files.single.path;
+    final pickedFile = picked?.files.firstOrNull;
+    final path = pickedFile?.path;
     if (path == null || !mounted) return;
     setState(() => _uploading = true);
     try {
       final url = await context.read<WarehouseRepository>().uploadImage(
         path,
-        picked!.files.single.name,
+        pickedFile!.name,
       );
       if (!mounted) return;
       if (url.isNotEmpty) widget.onImage(url);

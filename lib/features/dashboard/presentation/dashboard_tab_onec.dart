@@ -28,205 +28,195 @@ Widget _buildOneCTab(
   final diffTotal = onec.matchedDiff;
   final isDiffZero = diffTotal.abs() < 0.01;
 
-  return RefreshIndicator(
-    onRefresh: () {
-      final bloc = context.read<DashboardBloc>();
-      bloc.add(const RefreshOneCReconcileRequested());
-      return bloc.stream.firstWhere((state) {
-        if (state is! DashboardLoaded) return false;
-        return !state.loadingSections.contains(DashboardSection.onec);
-      });
-    },
-    child: ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
-      children: [
-        _reportAmountTile(
-          context,
-          label: language.translate('dashboard_onec_total_onec'),
-          value: '${_formatAmount(context, onec.totalOnec)} TJS',
-        ),
-        const SizedBox(height: 8),
-        _reportAmountTile(
-          context,
-          label: language.translate('dashboard_onec_total_payk'),
-          value: '${_formatAmount(context, onec.totalPayk)} TJS',
-          valueColor: colors.brand,
-        ),
-        const SizedBox(height: 8),
-        _reportAmountTile(
-          context,
-          label: language.translate('dashboard_onec_diff'),
-          value: nothingMatched
-              ? '—'
-              : '${_formatAmount(context, diffTotal)} TJS',
-          valueColor: nothingMatched
-              ? colors.textSecondary
-              : (isDiffZero ? colors.accentGreen : colors.accentRed),
-        ),
+  return ListView(
+    physics: const AlwaysScrollableScrollPhysics(),
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 96),
+    children: [
+      _reportAmountTile(
+        context,
+        label: language.translate('dashboard_onec_total_onec'),
+        value: '${_formatAmount(context, onec.totalOnec)} TJS',
+      ),
+      const SizedBox(height: 8),
+      _reportAmountTile(
+        context,
+        label: language.translate('dashboard_onec_total_payk'),
+        value: '${_formatAmount(context, onec.totalPayk)} TJS',
+        valueColor: colors.brand,
+      ),
+      const SizedBox(height: 8),
+      _reportAmountTile(
+        context,
+        label: language.translate('dashboard_onec_diff'),
+        value: nothingMatched
+            ? '—'
+            : '${_formatAmount(context, diffTotal)} TJS',
+        valueColor: nothingMatched
+            ? colors.textSecondary
+            : (isDiffZero ? colors.accentGreen : colors.accentRed),
+      ),
+      const SizedBox(height: 8),
+      Text(
+        nothingMatched
+            ? language.translate('dashboard_onec_diff_none')
+            : language.translate(
+                'dashboard_onec_diff_basis',
+                params: {
+                  'matched': '${onec.matchedCount}',
+                  'total': '${onec.matchedCount + onec.unmatchedCount}',
+                },
+              ),
+        style: textStyles.captionSans.copyWith(color: colors.textSecondary),
+      ),
+      if (onec.unmatchedCount > 0) ...[
         const SizedBox(height: 8),
         Text(
-          nothingMatched
-              ? language.translate('dashboard_onec_diff_none')
-              : language.translate(
-                  'dashboard_onec_diff_basis',
-                  params: {
-                    'matched': '${onec.matchedCount}',
-                    'total': '${onec.matchedCount + onec.unmatchedCount}',
-                  },
-                ),
+          language.translate(
+            'dashboard_onec_unmatched_note',
+            params: {'n': '${onec.unmatchedCount}'},
+          ),
           style: textStyles.captionSans.copyWith(color: colors.textSecondary),
         ),
-        if (onec.unmatchedCount > 0) ...[
-          const SizedBox(height: 8),
-          Text(
-            language.translate(
-              'dashboard_onec_unmatched_note',
-              params: {'n': '${onec.unmatchedCount}'},
-            ),
-            style: textStyles.captionSans.copyWith(color: colors.textSecondary),
-          ),
-        ],
-        const SizedBox(height: 12),
+      ],
+      const SizedBox(height: 12),
 
-        // --- 2. Кнопка ручного обновления и инфо-блок ---
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    language.translate('dashboard_tab_onec'),
-                    style: textStyles.h2Sans.copyWith(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${language.translate('dashboard_onec_date')}: ${onec.date}',
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            OutlinedButton.icon(
-              onPressed: () {
-                context.read<DashboardBloc>().add(
-                  const RefreshOneCReconcileRequested(),
-                );
-              },
-              icon: const Icon(TablerIcons.refresh),
-              label: Text(language.translate('dashboard_onec_refresh')),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-
-        // --- 3. Список сопоставлений 1С и PAYK ---
-        if (onec.rows.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 36),
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: colors.surfaceNested,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: Icon(
-                      TablerIcons.arrows_exchange,
-                      size: 24,
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    language.translate('dashboard_onec_empty'),
-                    style: textStyles.bodySans.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          )
-        else
-          ...onec.rows.map(
-            (row) => Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: _buildOneCRowCard(context, row, targets, canWrite),
-            ),
-          ),
-
-        // --- 4. Не найдены в 1С (позиции PAYK без пары) ---
-        if (onec.notInOnec.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Text(
-            language.translate('dashboard_onec_not_in_onec'),
-            style: textStyles.h2Sans.copyWith(
-              fontSize: 15,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 8),
-          LedgerCard(
-            padding: const EdgeInsets.all(12),
+      // --- 2. Кнопка ручного обновления и инфо-блок ---
+      Row(
+        children: [
+          Expanded(
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (var i = 0; i < onec.notInOnec.length; i++) ...[
-                  if (i > 0)
-                    Divider(height: 16, thickness: 1, color: colors.border),
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceNested,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Icon(
-                          onec.notInOnec[i].kind == 'register'
-                              ? TablerIcons.cash
-                              : TablerIcons.building_bank,
-                          size: 16,
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          onec.notInOnec[i].name,
-                          style: textStyles.bodySans.copyWith(
-                            fontWeight: FontWeight.w500,
-                            fontSize: 13.5,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '${_formatAmount(context, onec.notInOnec[i].amount)} TJS',
-                        style: textStyles.bodyMono.copyWith(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                    ],
+                Text(
+                  language.translate('dashboard_tab_onec'),
+                  style: textStyles.h2Sans.copyWith(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
                   ),
-                ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${language.translate('dashboard_onec_date')}: ${onec.date}',
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
               ],
             ),
           ),
+          OutlinedButton.icon(
+            onPressed: () {
+              context.read<DashboardBloc>().add(
+                const RefreshOneCReconcileRequested(),
+              );
+            },
+            icon: const Icon(TablerIcons.refresh),
+            label: Text(language.translate('dashboard_onec_refresh')),
+          ),
         ],
+      ),
+      const SizedBox(height: 12),
+
+      // --- 3. Список сопоставлений 1С и PAYK ---
+      if (onec.rows.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 36),
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: colors.surfaceNested,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: colors.border),
+                  ),
+                  child: Icon(
+                    TablerIcons.arrows_exchange,
+                    size: 24,
+                    color: colors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  language.translate('dashboard_onec_empty'),
+                  style: textStyles.bodySans.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        )
+      else
+        ...onec.rows.map(
+          (row) => Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: _buildOneCRowCard(context, row, targets, canWrite),
+          ),
+        ),
+
+      // --- 4. Не найдены в 1С (позиции PAYK без пары) ---
+      if (onec.notInOnec.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        Text(
+          language.translate('dashboard_onec_not_in_onec'),
+          style: textStyles.h2Sans.copyWith(
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 8),
+        LedgerCard(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            children: [
+              for (var i = 0; i < onec.notInOnec.length; i++) ...[
+                if (i > 0)
+                  Divider(height: 16, thickness: 1, color: colors.border),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceNested,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Icon(
+                        onec.notInOnec[i].kind == 'register'
+                            ? TablerIcons.cash
+                            : TablerIcons.building_bank,
+                        size: 16,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        onec.notInOnec[i].name,
+                        style: textStyles.bodySans.copyWith(
+                          fontWeight: FontWeight.w500,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${_formatAmount(context, onec.notInOnec[i].amount)} TJS',
+                      style: textStyles.bodyMono.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
       ],
-    ),
+    ],
   );
 }
 
@@ -238,7 +228,7 @@ Widget _buildOneCRowCard(
 ) {
   final colors = context.colors;
   final textStyles = context.textStyles;
-  final language = context.watch<LanguageCubit>();
+  final language = context.read<LanguageCubit>();
   final diff = row.difference ?? (row.onecAmount - (row.paykAmount ?? 0.0));
   final isMatched = diff.abs() < 0.01 && row.paykId != null;
 

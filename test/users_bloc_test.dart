@@ -114,8 +114,19 @@ class MockUsersTestRepository implements UsersRepository {
   @override
   Future<PermissionMatrix> updatePermissions(List<PermissionCell> cells) async {
     if (shouldFail) throw Exception('Update permissions failed');
+    activePermissionWrites++;
+    if (activePermissionWrites > maxConcurrentPermissionWrites) {
+      maxConcurrentPermissionWrites = activePermissionWrites;
+    }
+    permissionWrites.addAll(cells);
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    activePermissionWrites--;
     return getPermissionMatrix();
   }
+
+  int activePermissionWrites = 0;
+  int maxConcurrentPermissionWrites = 0;
+  final List<PermissionCell> permissionWrites = [];
 }
 
 void main() {
@@ -251,5 +262,114 @@ void main() {
         ),
       );
     });
+
+    group('mutations settle (Future<void> handlers)', () {
+      Future<UsersState> settle() => bloc.stream.firstWhere(
+        (s) => !s.isSubmitting && (s.successMessage ?? s.errorMessage) != null,
+      );
+
+      test('Update completes and replaces the user', () async {
+        bloc.add(const LoadUsersData());
+        await bloc.stream.firstWhere((s) => s.users.isNotEmpty);
+        final id = bloc.state.users.single.id;
+
+        final done = settle();
+        bloc.add(
+          UpdateUserRequested(
+            id: id,
+            fullName: 'Renamed',
+            role: 'manager',
+            active: true,
+            twoFactor: false,
+          ),
+        );
+        final state = await done.timeout(const Duration(seconds: 2));
+
+        expect(state.isSubmitting, isFalse);
+        expect(state.successMessage, 'users_toast_updated');
+        expect(state.users.single.fullName, 'Renamed');
+      });
+
+      test('Delete completes and removes the user', () async {
+        bloc.add(const LoadUsersData());
+        await bloc.stream.firstWhere((s) => s.users.isNotEmpty);
+        final id = bloc.state.users.single.id;
+
+        final done = settle();
+        bloc.add(DeleteUserRequested(id));
+        final state = await done.timeout(const Duration(seconds: 2));
+
+        expect(state.isSubmitting, isFalse);
+        expect(state.successMessage, 'users_toast_deleted');
+        expect(state.users, isEmpty);
+      });
+
+      test('a failing Create clears isSubmitting and reports a key', () async {
+        repository.shouldFail = true;
+        final done = settle();
+        bloc.add(
+          const CreateUserRequested(
+            fullName: 'X',
+            username: 'x',
+            role: 'cashier',
+            password: 'secret1',
+            active: true,
+            twoFactor: false,
+          ),
+        );
+        final state = await done.timeout(const Duration(seconds: 2));
+
+        expect(state.isSubmitting, isFalse);
+        expect(state.errorMessage, isNotNull);
+        expect(state.errorMessage, isNot(contains('Exception')));
+      });
+    });
+
+    test(
+      'TogglePermissionRequested writes run one at a time, in order',
+      () async {
+        bloc.add(const LoadPermissionsMatrix());
+        await bloc.stream.firstWhere((s) => s.permissionMatrix != null);
+
+        bloc
+          ..add(
+            const TogglePermissionRequested(
+              role: 'manager',
+              module: 'cash',
+              field: 'delete',
+              value: true,
+            ),
+          )
+          ..add(
+            const TogglePermissionRequested(
+              role: 'manager',
+              module: 'cash',
+              field: 'create',
+              value: false,
+            ),
+          )
+          ..add(
+            const TogglePermissionRequested(
+              role: 'manager',
+              module: 'cash',
+              field: 'edit',
+              value: false,
+            ),
+          );
+
+        await bloc.stream
+            .firstWhere(
+              (s) =>
+                  !s.isPermissionSaving &&
+                  repository.permissionWrites.length == 3,
+            )
+            .timeout(const Duration(seconds: 2));
+
+        expect(repository.maxConcurrentPermissionWrites, 1);
+        expect(repository.permissionWrites[0].canDelete, isTrue);
+        expect(repository.permissionWrites[1].canCreate, isFalse);
+        expect(repository.permissionWrites[2].canEdit, isFalse);
+      },
+    );
   });
 }

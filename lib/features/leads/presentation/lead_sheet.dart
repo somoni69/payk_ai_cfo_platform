@@ -48,6 +48,7 @@ class _LeadSheetState extends State<_LeadSheet> {
   var _status = LeadStatus.incoming;
   var _loading = true;
   var _saving = false;
+  var _changed = false;
   String? _error;
 
   @override
@@ -82,6 +83,7 @@ class _LeadSheetState extends State<_LeadSheet> {
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     setState(() => _saving = true);
     try {
       final lead = await widget.repo.updateLead(
@@ -90,6 +92,7 @@ class _LeadSheetState extends State<_LeadSheet> {
         comment: _comment.text,
       );
       if (!mounted) return;
+      _changed = true;
       setState(() {
         _lead = lead;
         _status = lead.status;
@@ -105,7 +108,7 @@ class _LeadSheetState extends State<_LeadSheet> {
 
   Future<void> _delete() async {
     final lead = _lead;
-    if (lead == null) return;
+    if (lead == null || _saving) return;
     final colors = context.colors;
     final language = widget.language;
     final ok = await showDialog<bool>(
@@ -137,19 +140,25 @@ class _LeadSheetState extends State<_LeadSheet> {
       ),
     );
     if (ok != true || !mounted) return;
+    setState(() => _saving = true);
     try {
       await widget.repo.deleteLead(lead.id);
       if (!mounted) return;
       Navigator.of(context).pop(true);
     } catch (error) {
       if (!mounted) return;
+      setState(() => _saving = false);
       _snack(widget.language.resolveMessage(_errorKey(error)));
     }
   }
 
   Future<void> _call(String phone) async {
-    final uri = Uri(scheme: 'tel', path: phone);
-    await launchUrl(uri);
+    final cleaned = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleaned.isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: cleaned);
+    try {
+      await launchUrl(uri);
+    } catch (_) {}
   }
 
   void _snack(String message) {
@@ -162,48 +171,55 @@ class _LeadSheetState extends State<_LeadSheet> {
   Widget build(BuildContext context) {
     final language = widget.language;
     final lead = _lead;
-    return LedgerBottomSheet(
-      title: language.translate('leads_card_title'),
-      maxHeight: ledgerModalHeightOf(context),
-      footer: lead == null
-          ? null
-          : Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: _saving ? null : _delete,
-                    child: Text(language.translate('leads_card_delete')),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        Navigator.of(context).pop(_changed);
+      },
+      child: LedgerBottomSheet(
+        title: language.translate('leads_card_title'),
+        maxHeight: ledgerModalHeightOf(context),
+        footer: lead == null
+            ? null
+            : Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: _saving ? null : _delete,
+                      child: Text(language.translate('leads_card_delete')),
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ElevatedButton(
-                    onPressed: _saving ? null : _save,
-                    child: Text(language.translate('leads_card_save')),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton(
+                      onPressed: _saving ? null : _save,
+                      child: Text(language.translate('leads_card_save')),
+                    ),
                   ),
-                ),
-              ],
-            ),
-      child: _loading
-          ? const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          : lead == null
-          ? Text(
-              _error == null
-                  ? language.translate('leads_toast_error')
-                  : language.resolveMessage(_error!),
-            )
-          : _LeadBody(
-              lead: lead,
-              bank: widget.bank,
-              language: language,
-              status: _status,
-              comment: _comment,
-              onStatus: (value) => setState(() => _status = value),
-              onCall: () => _call(lead.phone),
-            ),
+                ],
+              ),
+        child: _loading
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            : lead == null
+            ? Text(
+                _error == null
+                    ? language.translate('leads_toast_error')
+                    : language.resolveMessage(_error!),
+              )
+            : _LeadBody(
+                lead: lead,
+                bank: widget.bank,
+                language: language,
+                status: _status,
+                comment: _comment,
+                onStatus: (value) => setState(() => _status = value),
+                onCall: () => _call(lead.phone),
+              ),
+      ),
     );
   }
 }

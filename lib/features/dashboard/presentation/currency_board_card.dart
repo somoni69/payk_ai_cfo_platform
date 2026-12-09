@@ -10,6 +10,7 @@ import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_date_time_format.dart';
 import '../../../core/localization/locale_number_format.dart';
 import '../../../core/theme/theme_extensions.dart';
+import '../../../presentation/widgets/ledger_card.dart';
 import '../../../presentation/widgets/ledger_shimmer.dart';
 import '../domain/finance_model.dart';
 import '../domain/finance_repository.dart';
@@ -105,11 +106,37 @@ class _CurrencyBoardCardState extends State<CurrencyBoardCard> {
 
   @override
   Widget build(BuildContext context) {
-    if (_failed) return const SizedBox.shrink();
-
     final colors = context.colors;
     final textStyles = context.textStyles;
     final language = context.watch<LanguageCubit>();
+
+    if (_failed) {
+      return LedgerCard(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          children: [
+            Icon(
+              TablerIcons.alert_triangle,
+              size: 18,
+              color: colors.accentAmber,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                language.translate('dashboard_load_error'),
+                style: textStyles.captionSans.copyWith(
+                  color: colors.textSecondary,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: _load,
+              child: Text(language.translate('common_retry')),
+            ),
+          ],
+        ),
+      );
+    }
     final official = {
       for (final r in _board?.official ?? const <RateRow>[]) r.code: r,
     };

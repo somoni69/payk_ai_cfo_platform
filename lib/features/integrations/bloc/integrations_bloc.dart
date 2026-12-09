@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/network/user_facing_error.dart';
@@ -11,10 +12,16 @@ import 'integrations_state.dart';
 class IntegrationsBloc extends Bloc<IntegrationsEvent, IntegrationsState> {
   IntegrationsBloc(this._repository) : super(const IntegrationsState()) {
     on<LoadIntegrationsData>(_onLoadIntegrationsData);
-    on<TriggerSyncRequested>(_onTriggerSyncRequested);
-    on<TestSmsRequested>(_onTestSmsRequested);
-    on<TestAiRequested>(_onTestAiRequested);
-    on<LoadTelegramLinkRequested>(_onLoadTelegramLinkRequested);
+    on<TriggerSyncRequested>(
+      _onTriggerSyncRequested,
+      transformer: sequential(),
+    );
+    on<TestSmsRequested>(_onTestSmsRequested, transformer: sequential());
+    on<TestAiRequested>(_onTestAiRequested, transformer: sequential());
+    on<LoadTelegramLinkRequested>(
+      _onLoadTelegramLinkRequested,
+      transformer: restartable(),
+    );
   }
 
   final IntegrationsRepository _repository;

@@ -16,6 +16,7 @@ class LedgerShimmer extends StatefulWidget {
 class _LedgerShimmerState extends State<LedgerShimmer>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
+  var _reducedMotion = false;
 
   @override
   void initState() {
@@ -23,7 +24,22 @@ class _LedgerShimmerState extends State<LedgerShimmer>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1300),
-    )..repeat();
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    if (_reducedMotion != disableAnimations ||
+        (!disableAnimations && !_controller.isAnimating)) {
+      _reducedMotion = disableAnimations;
+      if (disableAnimations) {
+        _controller.stop();
+      } else if (!_controller.isAnimating) {
+        _controller.repeat();
+      }
+    }
   }
 
   @override
@@ -34,6 +50,9 @@ class _LedgerShimmerState extends State<LedgerShimmer>
 
   @override
   Widget build(BuildContext context) {
+    if (_reducedMotion) {
+      return RepaintBoundary(child: widget.child);
+    }
     final colors = context.colors;
     final baseColor = colors.border.withValues(alpha: 0.35);
     final highlightColor = colors.surface.withValues(alpha: 0.95);

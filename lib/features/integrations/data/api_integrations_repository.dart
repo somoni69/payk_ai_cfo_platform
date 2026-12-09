@@ -55,14 +55,12 @@ class ApiIntegrationsRepository implements IntegrationsRepository {
           system: map['system'] ?? '',
           direction: map['direction'] ?? 'inflow',
           success: map['success'] ?? false,
-          records: (map['records'] ?? 0) as int,
+          records: _int(map['records']),
           message: map['message'],
-          finishedAt: map['finished_at'] != null
-              ? DateTime.parse(map['finished_at'])
-              : null,
-          createdAt: DateTime.parse(
-            map['created_at'] ?? DateTime.now().toIso8601String(),
-          ),
+          finishedAt: DateTime.tryParse(map['finished_at']?.toString() ?? ''),
+          createdAt:
+              DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+              DateTime.now(),
         );
       }).toList();
     } catch (e) {
@@ -83,7 +81,7 @@ class ApiIntegrationsRepository implements IntegrationsRepository {
       return SyncResult(
         system: map['system'] ?? system,
         success: map['success'] ?? false,
-        records: (map['records'] ?? 0) as int,
+        records: _int(map['records']),
         message: map['message'] ?? '',
       );
     } catch (e) {
@@ -159,4 +157,10 @@ class ApiIntegrationsRepository implements IntegrationsRepository {
       );
     }
   }
+}
+
+int _int(Object? raw) {
+  if (raw is int) return raw;
+  if (raw is num) return raw.toInt();
+  return int.tryParse(raw?.toString() ?? '') ?? 0;
 }

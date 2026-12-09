@@ -9,6 +9,7 @@ import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/theme_extensions.dart';
+import '../../../presentation/widgets/image_cache_extent.dart';
 import '../../../presentation/widgets/ledger_barcode_scanner.dart';
 import '../domain/loyalty_models.dart';
 import '../domain/loyalty_repository.dart';
@@ -34,6 +35,7 @@ class _LoyaltySizeOffersTabState extends State<LoyaltySizeOffersTab> {
   String _status = 'ACTIVE';
   var _loading = true;
   var _loadingMore = false;
+  var _loadSeq = 0;
   String? _error;
   List<SizeOfferRow> _items = const [];
   int? _nextBeforeId;
@@ -45,6 +47,7 @@ class _LoyaltySizeOffersTabState extends State<LoyaltySizeOffersTab> {
   }
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     setState(() {
       _loading = true;
       _error = null;
@@ -53,14 +56,14 @@ class _LoyaltySizeOffersTabState extends State<LoyaltySizeOffersTab> {
       final page = await context.read<LoyaltyRepository>().sizeOffers(
         status: _status,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _items = page.items;
         _nextBeforeId = page.nextBeforeId;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = error.toString();
         _loading = false;
@@ -71,20 +74,21 @@ class _LoyaltySizeOffersTabState extends State<LoyaltySizeOffersTab> {
   Future<void> _loadMore() async {
     final before = _nextBeforeId;
     if (before == null || _loadingMore) return;
+    final seq = _loadSeq;
     setState(() => _loadingMore = true);
     try {
       final page = await context.read<LoyaltyRepository>().sizeOffers(
         status: _status,
         beforeId: before,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _items = [..._items, ...page.items];
         _nextBeforeId = page.nextBeforeId;
         _loadingMore = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = error.toString();
         _loadingMore = false;
@@ -186,6 +190,8 @@ class _LoyaltySizeOffersTabState extends State<LoyaltySizeOffersTab> {
                           ApiClient().mediaUrl(item.imageUrl),
                           width: 48,
                           height: 48,
+                          cacheWidth: thumbCacheExtent(context, 48),
+                          cacheHeight: thumbCacheExtent(context, 48),
                           fit: BoxFit.cover,
                           errorBuilder: (_, _, _) =>
                               const Icon(TablerIcons.photo),
@@ -300,6 +306,7 @@ class _SizeOfferDetailSheetState extends State<_SizeOfferDetailSheet> {
     try {
       await context.read<LoyaltyRepository>().soldOutSizeOffer(widget.id);
       _changed = true;
+      if (!mounted) return;
       await _load();
     } catch (error) {
       if (!mounted) return;
@@ -341,6 +348,10 @@ class _SizeOfferDetailSheetState extends State<_SizeOfferDetailSheet> {
                       ApiClient().mediaUrl(offer.imageUrl),
                       height: 180,
                       width: double.infinity,
+                      cacheWidth: thumbCacheExtent(
+                        context,
+                        MediaQuery.sizeOf(context).width,
+                      ),
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => const SizedBox.shrink(),
                     ),
@@ -458,9 +469,12 @@ class _CreateSizeOfferSheetState extends State<_CreateSizeOfferSheet> {
   var _busy = false;
   String? _error;
   String _requestId = _newOfferRequestId();
+  Timer? _previewDebounce;
+  var _previewSeq = 0;
 
   @override
   void dispose() {
+    _previewDebounce?.cancel();
     _title.dispose();
     _desc.dispose();
     _originalPrice.dispose();
@@ -473,38 +487,59 @@ class _CreateSizeOfferSheetState extends State<_CreateSizeOfferSheet> {
     _requestId = _newOfferRequestId();
   }
 
-  Future<void> _refreshPreview() async {
+  void _refreshPreview() {
+    _previewDebounce?.cancel();
     if (_sizes.isEmpty) {
-      setState(() => _matchedCount = 0);
+      _previewSeq++;
+      setState(() {
+        _matchedCount = 0;
+        _previewing = false;
+      });
       return;
     }
     setState(() => _previewing = true);
-    try {
-      final count = await context.read<LoyaltyRepository>().previewSizeOffer(
-        category: _category,
-        targetSizes: _sizes,
-      );
-      if (!mounted) return;
-      setState(() {
-        _matchedCount = count;
-        _previewing = false;
-      });
-    } catch (_) {
-      if (mounted) setState(() => _previewing = false);
-    }
+    _previewDebounce = Timer(const Duration(milliseconds: 300), () async {
+      final seq = ++_previewSeq;
+      try {
+        final count = await context.read<LoyaltyRepository>().previewSizeOffer(
+          category: _category,
+          targetSizes: _sizes,
+        );
+        if (!mounted || seq != _previewSeq) return;
+        setState(() {
+          _matchedCount = count;
+          _previewing = false;
+        });
+      } catch (_) {
+        if (mounted && seq == _previewSeq) setState(() => _previewing = false);
+      }
+    });
   }
 
   Future<void> _pickPhoto() async {
     final language = context.read<LanguageCubit>();
     final result = await FilePicker.platform.pickFiles(
       type: FileType.image,
-      withData: true,
+      withData: false,
     );
     if (result == null || result.files.isEmpty || !mounted) return;
     final picked = result.files.first;
+    if (picked.size > kOfferImageMaxBytes) {
+      setState(() => _error = language.translate('loyalty_size_err_photo_big'));
+      return;
+    }
     var bytes = picked.bytes;
     if (bytes == null && picked.path != null) {
-      bytes = await File(picked.path!).readAsBytes();
+      final file = File(picked.path!);
+      if (await file.length() > kOfferImageMaxBytes) {
+        if (mounted) {
+          setState(
+            () => _error = language.translate('loyalty_size_err_photo_big'),
+          );
+        }
+        return;
+      }
+      bytes = await file.readAsBytes();
     }
     if (!mounted || bytes == null) return;
     if (bytes.length > kOfferImageMaxBytes) {
@@ -836,6 +871,7 @@ class _OfferCodeSheetState extends State<_OfferCodeSheet> {
   }
 
   Future<void> _lookup() async {
+    if (_busy) return;
     final language = context.read<LanguageCubit>();
     final norm = normalizeOfferCode(_code.text);
     if (!isOfferCode(norm)) {
@@ -963,6 +999,10 @@ class _OfferCodeSheetState extends State<_OfferCodeSheet> {
                   ApiClient().mediaUrl(view.imageUrl),
                   height: 150,
                   width: double.infinity,
+                  cacheWidth: thumbCacheExtent(
+                    context,
+                    MediaQuery.sizeOf(context).width,
+                  ),
                   fit: BoxFit.cover,
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),

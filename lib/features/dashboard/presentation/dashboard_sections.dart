@@ -4,6 +4,9 @@ Widget _metricTileRow(Widget left, Widget right) {
   return LedgerPairRow(left: left, right: right, gap: 12);
 }
 
+final _overviewYearSuffixRegex = RegExp(r'\s*г\.?\s*$');
+final _overviewMonthFormatCache = <String, DateFormat>{};
+
 String _overviewMonthLabel(BuildContext context, String period) {
   final parts = period.split('-');
   if (parts.length < 2) return period;
@@ -11,10 +14,13 @@ String _overviewMonthLabel(BuildContext context, String period) {
   final month = int.tryParse(parts[1]);
   if (year == null || month == null || month < 1 || month > 12) return period;
   final locale = Localizations.maybeLocaleOf(context) ?? const Locale('ru');
-  final raw = DateFormat.yMMMM(
-    resolveDateTimeFormatLocale(locale),
-  ).format(DateTime(year, month, 1));
-  return raw.replaceAll(RegExp(r'\s*г\.?\s*$'), '').trim();
+  final localeKey = resolveDateTimeFormatLocale(locale);
+  final formatter = _overviewMonthFormatCache.putIfAbsent(
+    localeKey,
+    () => DateFormat.yMMMM(localeKey),
+  );
+  final raw = formatter.format(DateTime(year, month, 1));
+  return raw.replaceAll(_overviewYearSuffixRegex, '').trim();
 }
 
 Widget _buildLazyDashboardSection<T>({
@@ -841,16 +847,28 @@ void _showMetricBreakdown(BuildContext context, String metric) {
   final colors = context.colors;
   final textStyles = context.textStyles;
   final repo = context.read<FinanceRepository>();
-  final currency = context.read<DashboardBloc>().state is DashboardLoaded
-      ? (context.read<DashboardBloc>().state as DashboardLoaded).currency
-      : 'TJS';
+  final dashState = context.read<DashboardBloc>().state;
+  final currency = dashState is DashboardLoaded ? dashState.currency : 'TJS';
+  var factor = 1.0;
+  if (dashState is DashboardLoaded &&
+      currency != 'TJS' &&
+      dashState.rates != null) {
+    for (final row in dashState.rates!.rates) {
+      if (row.code == currency && row.rate > 0) {
+        factor = 1.0 / row.rate;
+        break;
+      }
+    }
+  }
+  // Start the request once before opening the sheet so rebuilds never refetch.
+  final breakdownFuture = repo.getBreakdown(metric);
 
   LedgerBottomSheet.show(
     context: context,
     title: language.translate('dashboard_breakdown_title'),
     builder: (ctx, setSheetState) {
       return FutureBuilder<MetricBreakdown>(
-        future: repo.getBreakdown(metric),
+        future: breakdownFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
             return const Padding(
@@ -887,7 +905,7 @@ void _showMetricBreakdown(BuildContext context, String metric) {
                         ),
                       ),
                       Text(
-                        '${_formatAmount(context, row.value)} $currency',
+                        '${_formatAmount(context, row.value * factor)} $currency',
                         style: textStyles.bodyMono.copyWith(
                           fontWeight: FontWeight.w600,
                         ),

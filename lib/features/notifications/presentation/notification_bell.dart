@@ -9,6 +9,8 @@ import '../../../core/observability/app_error_reporter.dart';
 import '../../../core/lifecycle/foreground_ticker.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/theme/theme_extensions.dart';
+import '../../auth/bloc/auth_bloc.dart';
+import '../../auth/bloc/auth_state.dart';
 import '../domain/notifications_repository.dart';
 
 /// Header bell — opens the full inbox screen.
@@ -22,11 +24,31 @@ class NotificationBell extends StatefulWidget {
 class _NotificationBellState extends State<NotificationBell> {
   int _unread = 0;
   bool _countFailing = false;
+  bool _inFlight = false;
+  int? _lastStoreId;
+  StreamSubscription<AuthState>? _authSub;
   ForegroundTicker? _poll;
 
   @override
   void initState() {
     super.initState();
+    try {
+      final authBloc = context.read<AuthBloc>();
+      final authState = authBloc.state;
+      _lastStoreId = authState is AuthAuthenticated ? authState.storeId : null;
+      _authSub = authBloc.stream.listen((state) {
+        final nextStore = state is AuthAuthenticated ? state.storeId : null;
+        if (nextStore != _lastStoreId) {
+          _lastStoreId = nextStore;
+          if (mounted) {
+            setState(() => _unread = 0);
+            _refreshCount();
+          }
+        }
+      });
+    } catch (_) {
+      // AuthBloc may be omitted in isolated widget tests.
+    }
     _refreshCount();
     _poll = ForegroundTicker(const Duration(seconds: 30), () {
       if (!mounted || !TickerMode.valuesOf(context).enabled) return;
@@ -36,24 +58,29 @@ class _NotificationBellState extends State<NotificationBell> {
 
   @override
   void dispose() {
+    unawaited(_authSub?.cancel());
     _poll?.dispose();
     super.dispose();
   }
 
   Future<void> _refreshCount() async {
+    if (_inFlight) return;
+    _inFlight = true;
     try {
       final count = await context
           .read<NotificationsRepository>()
           .getUnreadCount();
-      if (!mounted || count == _unread) return;
-      setState(() => _unread = count);
+      if (!mounted) return;
       _countFailing = false;
+      if (count != _unread) setState(() => _unread = count);
     } catch (e, st) {
       // The badge keeps its last value; report once per failure streak so a
       // phone offline for an hour does not send a report every 30 seconds.
       if (_countFailing) return;
       _countFailing = true;
       AppErrorReporter.reportOptional(e, st, context: 'notification_badge');
+    } finally {
+      _inFlight = false;
     }
   }
 

@@ -1,4 +1,5 @@
 import '../../../core/network/api_client.dart';
+import '../../../core/network/expiring_request_cache.dart';
 import '../../../core/network/user_facing_error.dart';
 import '../domain/assistant_models.dart';
 import '../domain/assistant_repository.dart';
@@ -6,9 +7,18 @@ import '../../../core/error/app_failure.dart';
 
 class ApiAssistantRepository implements AssistantRepository {
   final ApiClient _apiClient;
+  final Map<String, ExpiringRequestCache<AdviceResponse>> _adviceCaches = {};
 
   ApiAssistantRepository({ApiClient? apiClient})
     : _apiClient = apiClient ?? ApiClient();
+
+  ExpiringRequestCache<AdviceResponse> _cacheFor(String key) =>
+      _adviceCaches.putIfAbsent(
+        key,
+        () => ExpiringRequestCache<AdviceResponse>(
+          ttl: const Duration(seconds: 60),
+        ),
+      );
 
   String _normalizeModule(String module) {
     return kAssistantModules.contains(module)
@@ -63,15 +73,17 @@ class ApiAssistantRepository implements AssistantRepository {
     String module, {
     required String lang,
   }) async {
+    final normalizedModule = _normalizeModule(module);
+    final normalizedLang = assistantAdviceLang(lang);
+    final key = '$normalizedModule:$normalizedLang';
     try {
-      final response = await _apiClient.dio.get<dynamic>(
-        '/assistant/advice',
-        queryParameters: {
-          'module': _normalizeModule(module),
-          'lang': assistantAdviceLang(lang),
-        },
-      );
-      return _adviceFromJson(response.data);
+      return await _cacheFor(key).get(() async {
+        final response = await _apiClient.dio.get<dynamic>(
+          '/assistant/advice',
+          queryParameters: {'module': normalizedModule, 'lang': normalizedLang},
+        );
+        return _adviceFromJson(response.data);
+      });
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.loadFailed),
@@ -84,18 +96,20 @@ class ApiAssistantRepository implements AssistantRepository {
     String module, {
     required String lang,
   }) async {
+    final normalizedModule = _normalizeModule(module);
+    final normalizedLang = assistantAdviceLang(lang);
+    final key = '$normalizedModule:$normalizedLang';
     try {
       final response = await _apiClient.dio.post<dynamic>(
         '/assistant/advice/generate',
-        data: {
-          'module': _normalizeModule(module),
-          'lang': assistantAdviceLang(lang),
-        },
+        data: {'module': normalizedModule, 'lang': normalizedLang},
         options: ApiClient.longRunningOptions(
           receiveTimeout: const Duration(seconds: 90),
         ),
       );
-      return _adviceFromJson(response.data);
+      final advice = _adviceFromJson(response.data);
+      _cacheFor(key).set(advice);
+      return advice;
     } catch (e) {
       throw RepositoryFailure(userFacingError(e, fallback: ErrorKeys.generic));
     }

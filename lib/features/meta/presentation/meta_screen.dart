@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -99,8 +100,10 @@ class _MetaScreenViewState extends State<_MetaScreenView> {
     final text = _replyController.text.trim();
     if (text.isEmpty) return;
     final cubit = context.read<MetaCubit>();
-    _replyController.clear();
-    await cubit.sendMessage(text);
+    final ok = await cubit.sendMessage(text);
+    if (ok && mounted && _replyController.text.trim() == text) {
+      _replyController.clear();
+    }
   }
 
   /// Same formats the server accepts (`_OUT_KINDS` in routes/meta.py).
@@ -108,6 +111,7 @@ class _MetaScreenViewState extends State<_MetaScreenView> {
     'jpg', 'jpeg', 'png', 'mp4', 'pdf', 'doc', 'docx', //
     'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip',
   ];
+  static const _maxAttachmentBytes = 25 * 1024 * 1024;
 
   Future<void> _attach() async {
     final cubit = context.read<MetaCubit>();
@@ -116,11 +120,35 @@ class _MetaScreenViewState extends State<_MetaScreenView> {
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: _attachExtensions,
-      withData: true,
+      withData: false,
     );
     if (result == null || result.files.isEmpty || !mounted) return;
     final file = result.files.first;
-    final bytes = file.bytes;
+    if (file.size > _maxAttachmentBytes) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(language.translate('meta_attach_failed'))),
+      );
+      return;
+    }
+    List<int>? bytes = file.bytes;
+    if (bytes == null && file.path != null && file.path!.isNotEmpty) {
+      try {
+        final localFile = File(file.path!);
+        final length = await localFile.length();
+        if (length > _maxAttachmentBytes) {
+          if (mounted) {
+            messenger.showSnackBar(
+              SnackBar(content: Text(language.translate('meta_attach_failed'))),
+            );
+          }
+          return;
+        }
+        bytes = await localFile.readAsBytes();
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    if (!mounted) return;
     if (bytes == null || bytes.isEmpty) {
       messenger.showSnackBar(
         SnackBar(content: Text(language.translate('meta_attach_empty'))),
@@ -152,6 +180,7 @@ class _MetaScreenViewState extends State<_MetaScreenView> {
   ) async {
     final language = context.read<LanguageCubit>();
     final crmRepo = context.read<CrmRepository>();
+    final metaCubit = context.read<MetaCubit>();
     final colors = context.colors;
     final searchCtrl = TextEditingController();
     List<CrmClient> clients = const [];
@@ -159,127 +188,127 @@ class _MetaScreenViewState extends State<_MetaScreenView> {
     bool searching = false;
     bool saving = false;
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: language.translate('meta_link_client_title'),
-        builder: (ctx, setSheetState) {
-          Future<void> doSearch() async {
-            final q = searchCtrl.text.trim();
-            if (q.isEmpty) return;
-            setSheetState(() => searching = true);
-            try {
-              final res = await crmRepo.getClients(
-                filters: ClientListFilters(query: q),
-              );
-              if (!ctx.mounted) return;
-              setSheetState(() {
-                clients = res.items;
-                searching = false;
-              });
-            } catch (_) {
-              if (!ctx.mounted) return;
-              setSheetState(() => searching = false);
-            }
+    await LedgerBottomSheet.show(
+      context: context,
+      title: language.translate('meta_link_client_title'),
+      disposables: [searchCtrl],
+      builder: (ctx, setSheetState) {
+        Future<void> doSearch() async {
+          final q = searchCtrl.text.trim();
+          if (q.isEmpty) return;
+          setSheetState(() => searching = true);
+          try {
+            final res = await crmRepo.getClients(
+              filters: ClientListFilters(query: q),
+            );
+            if (!ctx.mounted) return;
+            setSheetState(() {
+              clients = res.items;
+              searching = false;
+            });
+          } catch (_) {
+            if (!ctx.mounted) return;
+            setSheetState(() => searching = false);
           }
+        }
 
-          Future<void> submit() async {
-            if (chosen == null) return;
-            setSheetState(() => saving = true);
-            try {
-              final clientIdInt = int.tryParse(chosen!.id) ?? 0;
-              await context.read<MetaCubit>().linkClient(clientIdInt);
-              if (ctx.mounted) Navigator.pop(ctx);
-            } catch (e) {
-              if (!ctx.mounted) return;
+        Future<void> submit() async {
+          if (chosen == null || saving) return;
+          setSheetState(() => saving = true);
+          try {
+            final clientIdInt = int.tryParse(chosen!.id) ?? 0;
+            final ok = await metaCubit.linkClient(clientIdInt);
+            if (!ctx.mounted) return;
+            if (ok) {
+              Navigator.pop(ctx);
+            } else {
               setSheetState(() => saving = false);
-              if (ctx.mounted) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  SnackBar(
-                    content: Text(
-                      language.resolveMessage(
-                        userFacingError(e, fallback: ErrorKeys.saveFailed),
-                      ),
-                    ),
-                  ),
-                );
-              }
             }
-          }
-
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: searchCtrl,
-                      decoration: InputDecoration(
-                        hintText: language.translate('meta_link_search_hint'),
-                        isDense: true,
-                      ),
-                      onSubmitted: (_) => doSearch(),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    onPressed: searching ? null : doSearch,
-                    icon: searching
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(TablerIcons.search),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (clients.isNotEmpty)
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 200),
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: clients.length,
-                    itemBuilder: (_, i) {
-                      final c = clients[i];
-                      final isSelected = chosen?.id == c.id;
-                      return ListTile(
-                        dense: true,
-                        selected: isSelected,
-                        title: Text(c.fullName),
-                        subtitle: Text(c.phone ?? ''),
-                        trailing: isSelected
-                            ? Icon(TablerIcons.check, color: colors.brand)
-                            : null,
-                        onTap: () => setSheetState(() => chosen = c),
-                      );
-                    },
+          } catch (e) {
+            if (!ctx.mounted) return;
+            setSheetState(() => saving = false);
+            ScaffoldMessenger.of(ctx).showSnackBar(
+              SnackBar(
+                content: Text(
+                  language.resolveMessage(
+                    userFacingError(e, fallback: ErrorKeys.saveFailed),
                   ),
                 ),
-              const SizedBox(height: 12),
-              ElevatedButton(
-                onPressed: chosen == null || saving ? null : submit,
-                child: saving
-                    ? SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: colors.onBrand,
-                        ),
-                      )
-                    : Text(language.translate('meta_link_submit')),
               ),
-            ],
-          );
-        },
-      );
-    } finally {
-      searchCtrl.dispose();
-    }
+            );
+          }
+        }
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: searchCtrl,
+                    decoration: InputDecoration(
+                      hintText: language.translate('meta_link_search_hint'),
+                      isDense: true,
+                    ),
+                    onSubmitted: (_) => doSearch(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  onPressed: searching ? null : doSearch,
+                  icon: searching
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(TablerIcons.search),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (clients.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 200),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: clients.length,
+                  itemBuilder: (_, i) {
+                    final c = clients[i];
+                    final isSelected = chosen?.id == c.id;
+                    return ListTile(
+                      dense: true,
+                      selected: isSelected,
+                      title: Text(c.fullName),
+                      subtitle: Text(c.phone ?? ''),
+                      trailing: isSelected
+                          ? Icon(TablerIcons.check, color: colors.brand)
+                          : null,
+                      onTap: () => setSheetState(() => chosen = c),
+                    );
+                  },
+                ),
+              ),
+            const SizedBox(height: 12),
+            ElevatedButton(
+              onPressed: chosen == null || saving ? null : submit,
+              child: saving
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: colors.onBrand,
+                      ),
+                    )
+                  : Text(language.translate('meta_link_submit')),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   String get _webhookUrl {
@@ -347,6 +376,8 @@ class _MetaScreenViewState extends State<_MetaScreenView> {
     final language = context.watch<LanguageCubit>();
 
     return BlocConsumer<MetaCubit, MetaState>(
+      listenWhen: (previous, current) =>
+          current.error != null && previous.error != current.error,
       listener: (context, state) {
         if (state.error != null) {
           ScaffoldMessenger.of(context).showSnackBar(

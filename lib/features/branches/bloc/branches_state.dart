@@ -16,10 +16,21 @@ class BranchesLoaded extends BranchesState {
   final List<Branch> branches;
   final String? message;
 
-  const BranchesLoaded({required this.branches, this.message});
+  /// True when [message] reports a failed mutation (the list stays visible).
+  final bool isError;
+
+  /// Bumped per message so an identical repeated message is still shown.
+  final int messageNonce;
+
+  const BranchesLoaded({
+    required this.branches,
+    this.message,
+    this.isError = false,
+    this.messageNonce = 0,
+  });
 
   @override
-  List<Object?> get props => [branches, message];
+  List<Object?> get props => [branches, message, isError, messageNonce];
 }
 
 class BranchesError extends BranchesState {

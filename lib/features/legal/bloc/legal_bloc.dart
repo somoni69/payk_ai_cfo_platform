@@ -1,3 +1,4 @@
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -9,19 +10,29 @@ import 'legal_state.dart';
 
 class LegalBloc extends Bloc<LegalEvent, LegalState> {
   LegalBloc(this._repository) : super(LegalLoading()) {
+    // Mutations queue so double taps never race each other.
     on<LoadLegalData>(_onLoadLegalData);
-    on<ToggleDeadlineStatus>(_onToggleDeadlineStatus);
-    on<AskLawyerQuestion>(_onAskLawyerQuestion);
+    on<ToggleDeadlineStatus>(
+      _onToggleDeadlineStatus,
+      transformer: sequential(),
+    );
+    on<AskLawyerQuestion>(_onAskLawyerQuestion, transformer: sequential());
     on<ClearLawyerHistory>(_onClearLawyerHistory);
     on<ClearGeneratedContract>(_onClearGeneratedContract);
-    on<GenerateContractFromTemplate>(_onGenerateContractFromTemplate);
-    on<CreateLawRequested>(_onCreateLaw);
-    on<DeleteLawRequested>(_onDeleteLaw);
-    on<CreateDeadlineRequested>(_onCreateDeadline);
-    on<CreateTemplateRequested>(_onCreateTemplate);
-    on<UpdateTemplateRequested>(_onUpdateTemplate);
-    on<DeleteTemplateRequested>(_onDeleteTemplate);
-    on<ExportGeneratedContractRequested>(_onExportGeneratedContract);
+    on<GenerateContractFromTemplate>(
+      _onGenerateContractFromTemplate,
+      transformer: sequential(),
+    );
+    on<CreateLawRequested>(_onCreateLaw, transformer: sequential());
+    on<DeleteLawRequested>(_onDeleteLaw, transformer: sequential());
+    on<CreateDeadlineRequested>(_onCreateDeadline, transformer: sequential());
+    on<CreateTemplateRequested>(_onCreateTemplate, transformer: sequential());
+    on<UpdateTemplateRequested>(_onUpdateTemplate, transformer: sequential());
+    on<DeleteTemplateRequested>(_onDeleteTemplate, transformer: sequential());
+    on<ExportGeneratedContractRequested>(
+      _onExportGeneratedContract,
+      transformer: sequential(),
+    );
   }
 
   static const List<Map<String, String>> _welcomeHistory = [
@@ -130,7 +141,9 @@ class LegalBloc extends Bloc<LegalEvent, LegalState> {
     emit(currentState.copyWith(chatHistory: updatedHistory, isAskingAi: true));
 
     try {
-      final answer = await _repository.askAiLawyer(event.question);
+      final answer = await _trackCancellable(
+        _repository.askAiLawyer(event.question),
+      );
       if (emit.isDone || state is! LegalLoaded) return;
       final finalHistory = List<Map<String, String>>.from(updatedHistory)
         ..add({'sender': 'ai', 'text': answer});
@@ -189,9 +202,8 @@ class LegalBloc extends Bloc<LegalEvent, LegalState> {
     );
 
     try {
-      final contract = await _repository.generateContract(
-        event.templateId,
-        event.variables,
+      final contract = await _trackCancellable(
+        _repository.generateContract(event.templateId, event.variables),
       );
       if (emit.isDone || state is! LegalLoaded) return;
       emit(
@@ -452,13 +464,27 @@ class LegalBloc extends Bloc<LegalEvent, LegalState> {
     }
   }
 
+  /// Requests this bloc started that the repository can cancel.
+  int _pendingCancellable = 0;
+
+  Future<T> _trackCancellable<T>(Future<T> request) async {
+    _pendingCancellable++;
+    try {
+      return await request;
+    } finally {
+      _pendingCancellable--;
+    }
+  }
+
   bool _isCancelled(Object error) =>
       error is DioException && CancelToken.isCancel(error);
 
   @override
   Future<void> close() {
     final repository = _repository;
-    if (repository is CancellableLegalRepository) {
+    // The repository is shared app-wide: only cancel when this bloc still
+    // has requests in flight, never a newer screen's requests.
+    if (_pendingCancellable > 0 && repository is CancellableLegalRepository) {
       (repository as CancellableLegalRepository).cancelPendingRequests();
     }
     return super.close();

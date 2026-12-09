@@ -32,10 +32,20 @@ StoreChannel? _channelOf(
 
 Future<void> showStoreChannelsSheet(BuildContext context, NetworkStore store) {
   final language = context.read<LanguageCubit>();
+  // The sheet lives on the root navigator, above the screen's providers:
+  // capture them here and re-provide them around the sheet body.
+  final networkBloc = context.read<NetworkBloc>();
+  final repository = context.read<NetworkRepository>();
   return LedgerBottomSheet.show<void>(
     context: context,
     title: language.translate('channels_title', params: {'store': store.name}),
-    builder: (sheetContext, _) => _ChannelsBody(storeId: store.id),
+    builder: (sheetContext, _) => RepositoryProvider<NetworkRepository>.value(
+      value: repository,
+      child: BlocProvider<NetworkBloc>.value(
+        value: networkBloc,
+        child: _ChannelsBody(storeId: store.id),
+      ),
+    ),
   );
 }
 
@@ -63,14 +73,17 @@ class _ChannelsBodyState extends State<_ChannelsBody> {
   Future<void> _load() async {
     try {
       final repo = context.read<NetworkRepository>();
+      // Both requests run in parallel; Umnico is one optional row, so its
+      // failure is reported and store channels still render.
+      final umnicoFuture = repo.fetchUmnico().then<UmnicoState?>(
+        (value) => value,
+        onError: (Object e, StackTrace st) {
+          AppErrorReporter.reportOptional(e, st, context: 'channels_umnico');
+          return null;
+        },
+      );
       final data = await repo.fetchStoreChannels(widget.storeId);
-      UmnicoState? umnico;
-      try {
-        umnico = await repo.fetchUmnico();
-      } catch (e, st) {
-        // Umnico is one optional row; store channels still render.
-        AppErrorReporter.reportOptional(e, st, context: 'channels_umnico');
-      }
+      final umnico = await umnicoFuture;
       if (!mounted) return;
       setState(() {
         _data = data;
@@ -140,8 +153,11 @@ class _ChannelsBodyState extends State<_ChannelsBody> {
     }
     final data = _data!;
     final facebook = _channelOf(data.channels, 'facebook', connectedOnly: true);
-    return ListView(
-      shrinkWrap: true,
+    // The sheet host already scrolls: a nested shrink-wrapped ListView would
+    // lay out every row twice.
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
       children: [
         Text(
           language.translate('channels_intro'),

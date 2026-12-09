@@ -10,7 +10,12 @@ abstract class WarehouseEvent extends Equatable {
 
 /// Загрузка всех данных склада
 class LoadWarehouseData extends WarehouseEvent {
-  const LoadWarehouseData();
+  final bool clearCache;
+
+  const LoadWarehouseData({this.clearCache = false});
+
+  @override
+  List<Object?> get props => [clearCache];
 }
 
 /// Запрос на создание нового товара

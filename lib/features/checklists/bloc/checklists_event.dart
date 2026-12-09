@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 
 import '../domain/checklist_models.dart';
@@ -11,7 +13,12 @@ abstract class ChecklistsEvent extends Equatable {
 
 class LoadChecklists extends ChecklistsEvent {
   final bool forceRefresh;
-  const LoadChecklists({this.forceRefresh = false});
+
+  /// Completed when this load settles (success or failure): lets
+  /// pull-to-refresh spin for exactly as long as the request takes.
+  final Completer<void>? completion;
+
+  const LoadChecklists({this.forceRefresh = false, this.completion});
 
   @override
   List<Object?> get props => [forceRefresh];

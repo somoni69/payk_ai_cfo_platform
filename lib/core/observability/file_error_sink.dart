@@ -14,20 +14,24 @@ const int _maxLogBytes = 1024 * 1024;
 Future<void> installFileErrorSink() async {
   final directory = await getApplicationSupportDirectory();
   final file = File('${directory.path}/payk-errors.log');
+  var writeQueue = Future<void>.value();
 
-  AppErrorReporter.addSink((error, stackTrace, context) async {
-    if (await file.exists() && await file.length() > _maxLogBytes) {
-      final rotated = File('${file.path}.1');
-      if (await rotated.exists()) await rotated.delete();
-      await file.rename(rotated.path);
-    }
-
+  AppErrorReporter.addSink((error, stackTrace, context) {
     final entry = jsonEncode({
       'at': DateTime.now().toUtc().toIso8601String(),
       'context': context,
       'error': '$error',
       'stack': stackTrace.toString(),
     });
-    await file.writeAsString('$entry\n', mode: FileMode.append, flush: true);
+    final next = writeQueue.then((_) async {
+      if (await file.exists() && await file.length() > _maxLogBytes) {
+        final rotated = File('${file.path}.1');
+        if (await rotated.exists()) await rotated.delete();
+        await file.rename(rotated.path);
+      }
+      await file.writeAsString('$entry\n', mode: FileMode.append, flush: true);
+    });
+    writeQueue = next.catchError((Object _, StackTrace _) {});
+    return next;
   });
 }

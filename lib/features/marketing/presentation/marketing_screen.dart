@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/user_facing_error.dart';
+import '../../../core/platform/temp_file_cleanup.dart';
 import '../../../core/localization/locale_date_time_format.dart';
 import '../../../core/localization/locale_number_format.dart';
 import '../../../core/theme/app_colors.dart';
@@ -699,8 +700,6 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
   final TextEditingController _videoLimitController = TextEditingController();
   bool _brandInitialized = false;
   _WriterKind _writerKind = _WriterKind.ideas;
-  final int _visibleCampaigns = 40;
-  final int _visiblePosts = 40;
 
   @override
   void dispose() {
@@ -731,7 +730,14 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/campaigns.$format');
       await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
+      scheduleTempFileDeletion(file);
+      if (!context.mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          sharePositionOrigin: shareOriginFromContext(context),
+        ),
+      );
       if (!context.mounted) return;
       messenger.showSnackBar(
         SnackBar(content: Text(language.translate('marketing_export_ok'))),
@@ -739,7 +745,13 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
     } catch (e) {
       if (!context.mounted) return;
       messenger.showSnackBar(
-        SnackBar(content: Text(language.translateMessage(e.toString()))),
+        SnackBar(
+          content: Text(
+            language.resolveMessage(
+              userFacingError(e, fallback: ErrorKeys.loadFailed),
+            ),
+          ),
+        ),
       );
     }
   }
@@ -1173,12 +1185,14 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
         return;
       }
     }
+    // Never send the PAYK Bearer token to an external media host; a
+    // throw-away client for a remote host is closed when done.
+    final externalClient = remote ? Dio() : null;
     try {
       final path = remote
           ? trimmed
           : (trimmed.startsWith('/') ? trimmed : '/$trimmed');
-      // Never send the PAYK Bearer token to an external media host.
-      final mediaClient = remote ? Dio() : ApiClient().dio;
+      final mediaClient = externalClient ?? ApiClient().dio;
       final response = await mediaClient.get<List<int>>(
         path,
         options: Options(
@@ -1195,7 +1209,14 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
         '${dir.path}/marketing_video_${DateTime.now().millisecondsSinceEpoch}.mp4',
       );
       await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
+      scheduleTempFileDeletion(file);
+      if (!context.mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          sharePositionOrigin: shareOriginFromContext(context),
+        ),
+      );
     } catch (error) {
       if (!context.mounted) return;
       messenger.showSnackBar(
@@ -1207,6 +1228,8 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
           ),
         ),
       );
+    } finally {
+      externalClient?.close();
     }
   }
 
@@ -1224,9 +1247,8 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
           return const MarketingCampaignsShimmer();
         }
 
-        final visibleCount = _visibleCampaigns < state.campaigns.length
-            ? _visibleCampaigns
-            : state.campaigns.length;
+        // ListView.builder already virtualizes: no artificial 40-item cap.
+        final visibleCount = state.campaigns.length;
 
         if (state.campaigns.isEmpty) {
           return Center(
@@ -1238,11 +1260,7 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
         }
 
         return RefreshIndicator(
-          onRefresh: () async {
-            context.read<MarketingBloc>().add(
-              const LoadMarketingData(forceRefresh: true),
-            );
-          },
+          onRefresh: () => context.read<MarketingBloc>().reload(),
           child: ListView.separated(
             controller: _campaignsController,
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
@@ -1394,9 +1412,7 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
           return const MarketingPostsShimmer();
         }
 
-        final visibleCount = _visiblePosts < state.posts.length
-            ? _visiblePosts
-            : state.posts.length;
+        final visibleCount = state.posts.length;
 
         if (state.posts.isEmpty) {
           return Center(
@@ -1408,11 +1424,7 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
         }
 
         return RefreshIndicator(
-          onRefresh: () async {
-            context.read<MarketingBloc>().add(
-              const LoadMarketingData(forceRefresh: true),
-            );
-          },
+          onRefresh: () => context.read<MarketingBloc>().reload(),
           child: ListView.separated(
             controller: _postsController,
             padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
@@ -1937,12 +1949,14 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
     final localeCubit = context.read<LanguageCubit>();
     final textCtrl = TextEditingController();
     String channel = 'telegram';
+    // The sheet is on the root navigator, above MarketingBloc's provider.
+    final marketingBloc = context.read<MarketingBloc>();
 
     LedgerBottomSheet.show(
       context: context,
       disposables: [textCtrl],
       title: localeCubit.translate('marketing_new_publication'),
-      builder: (context, setSheetState) {
+      builder: (sheetContext, setSheetState) {
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1970,10 +1984,10 @@ class _MarketingSectionScreenState extends State<MarketingSectionScreen> {
               onPressed: () {
                 final text = textCtrl.text.trim();
                 if (text.isEmpty) return;
-                context.read<MarketingBloc>().add(
+                marketingBloc.add(
                   CreatePostRequested(text: text, channel: channel),
                 );
-                Navigator.pop(context);
+                Navigator.pop(sheetContext);
               },
               child: Text(localeCubit.translate('common_create')),
             ),
@@ -1990,12 +2004,13 @@ void _showCreateCampaignDialog(BuildContext context) {
   final nameCtrl = TextEditingController();
   final budgetCtrl = TextEditingController();
   String channel = 'telegram';
+  final marketingBloc = context.read<MarketingBloc>();
 
   LedgerBottomSheet.show(
     context: context,
     disposables: [nameCtrl, budgetCtrl],
     title: localeCubit.translate('marketing_new_campaign'),
-    builder: (context, setSheetState) {
+    builder: (sheetContext, setSheetState) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2037,9 +2052,9 @@ void _showCreateCampaignDialog(BuildContext context) {
             onPressed: () {
               final name = nameCtrl.text.trim();
               final budget =
-                  parseLocalizedNumber(context, budgetCtrl.text) ?? 0.0;
+                  parseLocalizedNumber(sheetContext, budgetCtrl.text) ?? 0.0;
               if (name.isEmpty) return;
-              context.read<MarketingBloc>().add(
+              marketingBloc.add(
                 CreateCampaignRequested(
                   name: name,
                   channel: channel,
@@ -2050,7 +2065,7 @@ void _showCreateCampaignDialog(BuildContext context) {
                   revenue: 0.0,
                 ),
               );
-              Navigator.pop(context);
+              Navigator.pop(sheetContext);
             },
             child: Text(localeCubit.translate('common_create')),
           ),

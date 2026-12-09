@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_date_time_format.dart';
 import '../../../core/localization/locale_number_format.dart';
+import '../../../core/network/user_facing_error.dart';
 import '../../../core/theme/ledger_layout.dart';
 import '../../../core/theme/theme_extensions.dart';
 import '../../../features/auth/bloc/auth_bloc.dart';
@@ -230,13 +231,26 @@ class DashboardReportScreen extends StatelessWidget {
 
   const DashboardReportScreen({super.key, required this.section});
 
-  Future<void> _refreshReport(BuildContext context) {
+  Future<void> _refreshReport(BuildContext context) async {
     final bloc = context.read<DashboardBloc>();
+    if (bloc.state is! DashboardLoaded) {
+      bloc.add(const LoadDashboardData(forceRefresh: true));
+      try {
+        await bloc.stream
+            .firstWhere((state) => state is! DashboardLoading)
+            .timeout(const Duration(seconds: 15));
+      } catch (_) {}
+      return;
+    }
     bloc.add(LoadDashboardSection(section, forceRefresh: true));
-    return bloc.stream.firstWhere((state) {
-      if (state is! DashboardLoaded) return false;
-      return !state.loadingSections.contains(section);
-    });
+    try {
+      await bloc.stream
+          .firstWhere((state) {
+            if (state is! DashboardLoaded) return true;
+            return !state.loadingSections.contains(section);
+          })
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {}
   }
 
   @override
@@ -250,7 +264,26 @@ class DashboardReportScreen extends StatelessWidget {
           state.role.canWrite(AppCapability.dashboard);
     });
 
-    return BlocBuilder<DashboardBloc, DashboardState>(
+    return BlocConsumer<DashboardBloc, DashboardState>(
+      listenWhen: (previous, current) =>
+          current is DashboardLoaded &&
+          current.actionMessage != null &&
+          (previous is! DashboardLoaded ||
+              previous.actionMessageNonce != current.actionMessageNonce),
+      listener: (context, state) {
+        final message = (state as DashboardLoaded).actionMessage;
+        if (message == null) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(languageCubit.resolveMessage(message))),
+        );
+      },
+      buildWhen: (previous, current) {
+        if (previous is DashboardLoaded && current is DashboardLoaded) {
+          return previous.currency != current.currency ||
+              previous.planFact?.period != current.planFact?.period;
+        }
+        return previous.runtimeType != current.runtimeType;
+      },
       builder: (context, state) {
         final currency = state is DashboardLoaded ? state.currency : 'TJS';
         final loadedState = state is DashboardLoaded ? state : null;
@@ -317,10 +350,14 @@ class DashboardReportScreen extends StatelessWidget {
   }
 }
 
-Future<void> _refreshDashboard(BuildContext context) {
+Future<void> _refreshDashboard(BuildContext context) async {
   final bloc = context.read<DashboardBloc>();
   bloc.add(const LoadDashboardData(forceRefresh: true));
-  return bloc.stream.firstWhere((state) => state is! DashboardLoading);
+  try {
+    await bloc.stream
+        .firstWhere((state) => state is! DashboardLoading)
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {}
 }
 
 enum _DashboardHomeTab { overview, reports, rates }
@@ -342,7 +379,7 @@ class _DashboardViewState extends State<DashboardView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final bloc = context.read<DashboardBloc>();
-      if (bloc.state is! DashboardLoaded) {
+      if (!bloc.hasStartedLoad && bloc.state is! DashboardLoaded) {
         bloc.add(const LoadDashboardData());
       }
     });
@@ -382,16 +419,24 @@ class _DashboardViewState extends State<DashboardView> {
     final storeName = _currentStoreName(context);
 
     return BlocConsumer<DashboardBloc, DashboardState>(
-      listenWhen: (previous, current) =>
-          current is DashboardLoaded &&
-          current.overviewError != null &&
-          (previous is! DashboardLoaded ||
-              previous.overviewError != current.overviewError),
+      listenWhen: (previous, current) {
+        if (current is! DashboardLoaded) return false;
+        final overviewErrChanged =
+            current.overviewError != null &&
+            (previous is! DashboardLoaded ||
+                previous.overviewError != current.overviewError);
+        final actionChanged =
+            current.actionMessage != null &&
+            (previous is! DashboardLoaded ||
+                previous.actionMessageNonce != current.actionMessageNonce);
+        return overviewErrChanged || actionChanged;
+      },
       listener: (context, state) {
-        final message = (state as DashboardLoaded).overviewError;
+        final loaded = state as DashboardLoaded;
+        final message = loaded.overviewError ?? loaded.actionMessage;
         if (message == null) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(languageCubit.translateMessage(message))),
+          SnackBar(content: Text(languageCubit.resolveMessage(message))),
         );
       },
       buildWhen: (previous, current) {

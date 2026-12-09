@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../../core/network/user_facing_error.dart';
 import '../../../core/platform/temp_file_cleanup.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_date_time_format.dart';
@@ -123,11 +124,7 @@ class _AuditViewState extends State<AuditView> {
             return const AuditOverviewShimmer();
           }
           if (state is AuditError) {
-            return Center(
-              child: Text(
-                context.read<LanguageCubit>().translateMessage(state.message),
-              ),
-            );
+            return _AuditErrorView(message: state.message);
           }
           if (state is AuditLoaded) {
             return _buildAuditOverviewHub(context, state);
@@ -150,9 +147,7 @@ class _AuditViewState extends State<AuditView> {
         .length;
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<AuditBloc>().add(const LoadAuditData(forceRefresh: true));
-      },
+      onRefresh: () => _refreshAudit(context),
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         children: [
@@ -352,11 +347,13 @@ class _AuditViewState extends State<AuditView> {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: () {
-                    context.read<AuditBloc>().add(
-                      const RunAnomalyDetectorsRequested(),
-                    );
-                  },
+                  onPressed: state.isRunningDetectors
+                      ? null
+                      : () {
+                          context.read<AuditBloc>().add(
+                            const RunAnomalyDetectorsRequested(),
+                          );
+                        },
                   icon: const Icon(TablerIcons.shield_check),
                   label: Text(
                     locale.translate('audit_action_check'),
@@ -548,7 +545,7 @@ class _AuditViewState extends State<AuditView> {
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
-                                    '${log.timestamp.hour.toString().padLeft(2, '0')}:${log.timestamp.minute.toString().padLeft(2, '0')}',
+                                    _hhmm(log.timestamp),
                                     style: textStyles.smallMono.copyWith(
                                       color: colors.textSecondary,
                                       fontSize: 11,
@@ -686,15 +683,22 @@ class AuditSectionScreen extends StatelessWidget {
         ),
       ),
       floatingActionButton: section == AuditSection.alerts
-          ? LedgerFab(
-              heroTag: null,
-              onPressed: () {
-                context.read<AuditBloc>().add(
-                  const RunAnomalyDetectorsRequested(),
-                );
-              },
-              icon: TablerIcons.shield_check,
-              label: locale.translate('audit_run_check'),
+          ? BlocSelector<AuditBloc, AuditState, bool>(
+              selector: (state) =>
+                  state is AuditLoaded && state.isRunningDetectors,
+              builder: (context, running) => LedgerFab(
+                heroTag: null,
+                // Disabled while a run is in progress: no duplicate runs.
+                onPressed: running
+                    ? null
+                    : () {
+                        context.read<AuditBloc>().add(
+                          const RunAnomalyDetectorsRequested(),
+                        );
+                      },
+                icon: TablerIcons.shield_check,
+                label: locale.translate('audit_run_check'),
+              ),
             )
           : null,
       body: BlocBuilder<AuditBloc, AuditState>(
@@ -720,8 +724,14 @@ class AuditSectionScreen extends StatelessWidget {
                     child: LedgerListShimmer(itemCount: 4),
                   );
           }
+          if (state is AuditError) {
+            return _AuditErrorView(message: state.message);
+          }
           if (state is! AuditLoaded) {
-            return const SizedBox.shrink();
+            return const Padding(
+              padding: EdgeInsets.all(16),
+              child: LedgerListShimmer(itemCount: 4),
+            );
           }
 
           return switch (section) {
@@ -748,9 +758,7 @@ class AuditSectionScreen extends StatelessWidget {
     }
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<AuditBloc>().add(const LoadAuditData(forceRefresh: true));
-      },
+      onRefresh: () => _refreshAudit(context),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
         itemCount: logs.length,
@@ -811,7 +819,7 @@ class AuditSectionScreen extends StatelessWidget {
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              '${log.timestamp.hour.toString().padLeft(2, '0')}:${log.timestamp.minute.toString().padLeft(2, '0')}',
+                              _hhmm(log.timestamp),
                               style: textStyles.smallMono.copyWith(
                                 color: colors.textSecondary,
                                 fontSize: 11,
@@ -881,120 +889,124 @@ class AuditSectionScreen extends StatelessWidget {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
-      itemCount: alerts.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        final alt = alerts[index];
-        Color badgeBg = colors.accentGreen.withValues(alpha: 0.12);
-        Color badgeColor = colors.accentGreen;
+    return RefreshIndicator(
+      onRefresh: () => _refreshAudit(context),
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
+        itemCount: alerts.length,
+        separatorBuilder: (context, index) => const SizedBox(height: 12),
+        itemBuilder: (context, index) {
+          final alt = alerts[index];
+          Color badgeBg = colors.accentGreen.withValues(alpha: 0.12);
+          Color badgeColor = colors.accentGreen;
 
-        if (alt.severity == 'high') {
-          badgeBg = colors.accentRed.withValues(alpha: 0.12);
-          badgeColor = colors.accentRed;
-        } else if (alt.severity == 'medium') {
-          badgeBg = colors.accentAmber.withValues(alpha: 0.12);
-          badgeColor = colors.accentAmber;
-        }
+          if (alt.severity == 'high') {
+            badgeBg = colors.accentRed.withValues(alpha: 0.12);
+            badgeColor = colors.accentRed;
+          } else if (alt.severity == 'medium') {
+            badgeBg = colors.accentAmber.withValues(alpha: 0.12);
+            badgeColor = colors.accentAmber;
+          }
 
-        return Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: colors.surface,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: colors.border),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: badgeBg,
-                  shape: BoxShape.circle,
+          return Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: colors.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: colors.border),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: badgeBg,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    alt.severity == 'high'
+                        ? TablerIcons.alert_triangle
+                        : TablerIcons.alert_circle,
+                    size: 18,
+                    color: badgeColor,
+                  ),
                 ),
-                alignment: Alignment.center,
-                child: Icon(
-                  alt.severity == 'high'
-                      ? TablerIcons.alert_triangle
-                      : TablerIcons.alert_circle,
-                  size: 18,
-                  color: badgeColor,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            language.translateMessage(alt.type),
-                            style: textStyles.bodySans.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 15,
-                              decoration: alt.isResolved
-                                  ? TextDecoration.lineThrough
-                                  : null,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              language.translateMessage(alt.type),
+                              style: textStyles.bodySans.copyWith(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 15,
+                                decoration: alt.isResolved
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
                             ),
                           ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: badgeBg,
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            alt.severity.toUpperCase(),
-                            style: textStyles.captionSans.copyWith(
-                              color: badgeColor,
-                              fontWeight: FontWeight.w600,
-                              fontSize: 11,
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: badgeBg,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              alt.severity.toUpperCase(),
+                              style: textStyles.captionSans.copyWith(
+                                color: badgeColor,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 11,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      language.translateMessage(alt.message),
-                      style: textStyles.captionSans.copyWith(
-                        color: colors.textSecondary,
+                        ],
                       ),
-                    ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TextButton(
-                        onPressed: () {
-                          context.read<AuditBloc>().add(
-                            ResolveAlertRequested(
-                              alt.id,
-                              isResolved: !alt.isResolved,
-                            ),
-                          );
-                        },
-                        child: Text(
-                          language.translate(
-                            alt.isResolved ? 'audit_reopen' : 'audit_resolve',
-                          ),
+                      const SizedBox(height: 6),
+                      Text(
+                        language.translateMessage(alt.message),
+                        style: textStyles.captionSans.copyWith(
+                          color: colors.textSecondary,
                         ),
                       ),
-                    ),
-                  ],
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () {
+                            context.read<AuditBloc>().add(
+                              ResolveAlertRequested(
+                                alt.id,
+                                isResolved: !alt.isResolved,
+                              ),
+                            );
+                          },
+                          child: Text(
+                            language.translate(
+                              alt.isResolved ? 'audit_reopen' : 'audit_resolve',
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1029,8 +1041,14 @@ class _AuditWeeklyReportTabState extends State<_AuditWeeklyReportTab> {
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/audit_weekly.$format');
       await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
       scheduleTempFileDeletion(file);
+      if (!mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          sharePositionOrigin: shareOriginFromContext(context),
+        ),
+      );
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(content: Text(language.translate('audit_report_export_ok'))),
@@ -1038,7 +1056,13 @@ class _AuditWeeklyReportTabState extends State<_AuditWeeklyReportTab> {
     } catch (e) {
       if (!mounted) return;
       messenger.showSnackBar(
-        SnackBar(content: Text(language.translateMessage(e.toString()))),
+        SnackBar(
+          content: Text(
+            language.translateMessage(
+              userFacingError(e, fallback: ErrorKeys.loadFailed),
+            ),
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -1211,6 +1235,62 @@ class _AuditWeeklyReportTabState extends State<_AuditWeeklyReportTab> {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// Server timestamps are UTC: show the device's local wall-clock time.
+String _hhmm(DateTime timestamp) {
+  final local = timestamp.toLocal();
+  return '${local.hour.toString().padLeft(2, '0')}:'
+      '${local.minute.toString().padLeft(2, '0')}';
+}
+
+/// Pull-to-refresh: spins until the reload actually settles (bounded).
+Future<void> _refreshAudit(BuildContext context) async {
+  final bloc = context.read<AuditBloc>();
+  bloc.add(const LoadAuditData(forceRefresh: true));
+  try {
+    await bloc.stream
+        .firstWhere((s) => s is AuditLoaded || s is AuditError)
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {
+    // Timeout / closed bloc: stop the indicator.
+  }
+}
+
+class _AuditErrorView extends StatelessWidget {
+  final String message;
+  const _AuditErrorView({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final textStyles = context.textStyles;
+    final locale = context.watch<LanguageCubit>();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(TablerIcons.alert_circle, size: 40, color: colors.accentRed),
+            const SizedBox(height: 16),
+            Text(
+              locale.translateMessage(message),
+              style: textStyles.bodySans,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () => context.read<AuditBloc>().add(
+                const LoadAuditData(forceRefresh: true),
+              ),
+              child: Text(locale.translate('common_retry')),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

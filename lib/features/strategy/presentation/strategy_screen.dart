@@ -84,7 +84,6 @@ class StrategyScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    context.watch<LanguageCubit>();
     return BlocProvider<StrategyBloc>(
       create: (context) => StrategyBloc(context.read<StrategyRepository>())
         ..add(const LoadDailySummary())
@@ -632,11 +631,13 @@ class _StrategySectionScreenState extends State<StrategySectionScreen> {
     final nameCtrl = TextEditingController();
     final valueCtrl = TextEditingController();
     final unitCtrl = TextEditingController();
+    // The sheet is on the root navigator, above StrategyBloc's provider.
+    final strategyBloc = context.read<StrategyBloc>();
     LedgerBottomSheet.show(
       context: context,
       disposables: [nameCtrl, valueCtrl, unitCtrl],
       title: locale.translate('strategy_add_macro'),
-      builder: (context, setSheetState) => Column(
+      builder: (sheetContext, setSheetState) => Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
@@ -666,11 +667,11 @@ class _StrategySectionScreenState extends State<StrategySectionScreen> {
             child: ElevatedButton(
               onPressed: () {
                 final value = parseLocalizedNumber(
-                  context,
+                  sheetContext,
                   valueCtrl.text.trim(),
                 );
                 if (nameCtrl.text.trim().isEmpty || value == null) return;
-                context.read<StrategyBloc>().add(
+                strategyBloc.add(
                   CreateMacroIndicatorRequested(
                     name: nameCtrl.text.trim(),
                     value: value,
@@ -679,7 +680,7 @@ class _StrategySectionScreenState extends State<StrategySectionScreen> {
                         : unitCtrl.text.trim(),
                   ),
                 );
-                Navigator.pop(context);
+                Navigator.pop(sheetContext);
               },
               child: Text(locale.translate('common_create')),
             ),

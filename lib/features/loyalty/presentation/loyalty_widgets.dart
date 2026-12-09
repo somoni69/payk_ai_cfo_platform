@@ -44,6 +44,7 @@ class LoyaltyClientBlock extends StatefulWidget {
 class _LoyaltyClientBlockState extends State<LoyaltyClientBlock> {
   var _done = false;
   var _hidden = false;
+  var _loadSeq = 0;
   LoyaltyMember? _member;
 
   @override
@@ -52,7 +53,19 @@ class _LoyaltyClientBlockState extends State<LoyaltyClientBlock> {
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant LoyaltyClientBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.clientId != widget.clientId) {
+      _done = false;
+      _hidden = false;
+      _member = null;
+      _load();
+    }
+  }
+
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     if (!_canViewLoyalty(context)) {
       _hidden = true;
       return;
@@ -61,13 +74,13 @@ class _LoyaltyClientBlockState extends State<LoyaltyClientBlock> {
       final member = await context.read<LoyaltyRepository>().memberByClient(
         widget.clientId,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _member = member;
         _done = true;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _hidden = true;
         _done = true;

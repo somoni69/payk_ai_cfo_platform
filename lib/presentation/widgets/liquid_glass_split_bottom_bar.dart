@@ -38,8 +38,14 @@ abstract final class LiquidGlassMetrics {
   static const liftedHeight = 78.0;
   static const actionSize = 64.0;
   static const gap = 12.0;
-  static const blurSigma = 15.0;
+  static const blurSigma = 10.0;
   static const maxStretch = 28.0;
+
+  static final ui.ImageFilter blurFilter = ui.ImageFilter.blur(
+    sigmaX: blurSigma,
+    sigmaY: blurSigma,
+    tileMode: ui.TileMode.clamp,
+  );
 
   /// Inner inset so the 54 px pill sits centred in the 68 px capsule.
   static const inset = (capsuleHeight - restPillHeight) / 2;
@@ -357,10 +363,7 @@ class _LiquidGlassSplitBottomBarState extends State<LiquidGlassSplitBottomBar>
       child: ClipRRect(
         borderRadius: radius,
         child: BackdropFilter(
-          filter: ui.ImageFilter.blur(
-            sigmaX: LiquidGlassMetrics.blurSigma,
-            sigmaY: LiquidGlassMetrics.blurSigma,
-          ),
+          filter: LiquidGlassMetrics.blurFilter,
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: colors.glassFill,
@@ -536,11 +539,10 @@ class _CutOutClipper extends CustomClipper<Path> {
   final RRect hole;
 
   @override
-  Path getClip(Size size) => Path.combine(
-    PathOperation.difference,
-    Path()..addRect(Offset.zero & size),
-    Path()..addRRect(hole),
-  );
+  Path getClip(Size size) => Path()
+    ..fillType = PathFillType.evenOdd
+    ..addRect(Offset.zero & size)
+    ..addRRect(hole);
 
   @override
   bool shouldReclip(_CutOutClipper old) => old.hole != hole;

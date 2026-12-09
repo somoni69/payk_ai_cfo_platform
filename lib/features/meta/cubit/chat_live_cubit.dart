@@ -146,8 +146,18 @@ class ChatLiveCubit extends Cubit<ChatLiveState> {
     if (!_events.isClosed) _events.add(event);
   }
 
+  /// Called when REST authentication rotates the access token so a socket that
+  /// stopped after 4401 or dropped offline immediately reconnects.
+  void onTokenRefreshed() {
+    if (isClosed || _storeId == null || !_foreground || state.online) return;
+    _ready = false;
+    _socket.restart();
+    _syncPolling();
+  }
+
   void _syncPolling() {
-    final want = _storeId != null && _foreground && !state.online;
+    final want =
+        _storeId != null && _foreground && _socket.isRunning && !state.online;
     if (want && _poll == null) {
       _poll = _periodic(unreadPollEvery, (_) => unawaited(refreshUnread()));
     } else if (!want) {

@@ -166,12 +166,14 @@ class _AssistantPanelState extends State<_AssistantPanel> {
   Future<void> _send([String? preset]) async {
     final question = (preset ?? _controller.text).trim();
     if (question.isEmpty) return;
-    _controller.clear();
-    context.read<AssistantCubit>().sendMessage(
+    if (preset == null) _controller.clear();
+    final ok = await context.read<AssistantCubit>().sendMessage(
       question: question,
       module: _module,
     );
-    _scrollToEnd();
+    if (!ok && mounted && preset == null && _controller.text.isEmpty) {
+      _controller.text = question;
+    }
   }
 
   Future<void> _clear() async {
@@ -226,7 +228,12 @@ class _AssistantPanelState extends State<_AssistantPanel> {
           bottom: true,
           child: Padding(
             padding: EdgeInsets.only(bottom: keyboardInset),
-            child: BlocBuilder<AssistantCubit, AssistantState>(
+            child: BlocConsumer<AssistantCubit, AssistantState>(
+              listenWhen: (previous, current) =>
+                  previous.historyFor(_module).length !=
+                      current.historyFor(_module).length ||
+                  previous.isSendingMessage != current.isSendingMessage,
+              listener: (_, _) => _scrollToEnd(),
               builder: (context, state) {
                 final messages = state.historyFor(_module);
                 final loadingHistory = state.isLoading;
@@ -304,7 +311,9 @@ class _AssistantPanelState extends State<_AssistantPanel> {
                               size: 18,
                               color: colors.textSecondary,
                             ),
-                            onPressed: messages.isEmpty ? null : _clear,
+                            onPressed: (messages.isEmpty || sending)
+                                ? null
+                                : _clear,
                           ),
                           IconButton(
                             visualDensity: VisualDensity.compact,
@@ -350,74 +359,100 @@ class _AssistantPanelState extends State<_AssistantPanel> {
                                 ),
                               ),
                             )
-                          : ListView(
+                          : ListView.builder(
                               controller: _scrollController,
                               padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                              children: [
-                                if (messages.isEmpty && !sending) ...[
-                                  Text(
-                                    language.translate('assistant_empty'),
-                                    style: textStyles.captionSans.copyWith(
-                                      color: colors.textSecondary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      for (final n in const [1, 2, 3])
-                                        ActionChip(
-                                          label: Text(
-                                            _presetQuestion(
-                                              language,
-                                              _module,
-                                              n,
-                                            ),
-                                            style: textStyles.smallSans
-                                                .copyWith(
-                                                  color: colors.textPrimary,
-                                                ),
-                                          ),
-                                          backgroundColor: colors.surfaceNested,
-                                          side: BorderSide(
-                                            color: colors.border,
-                                          ),
-                                          onPressed: sending
-                                              ? null
-                                              : () => _send(
+                              itemCount:
+                                  (messages.isEmpty && !sending ? 1 : 0) +
+                                  messages.length +
+                                  (sending ? 1 : 0) +
+                                  (error != null ? 1 : 0),
+                              itemBuilder: (context, index) {
+                                var cursor = index;
+                                if (messages.isEmpty && !sending) {
+                                  if (cursor == 0) {
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          language.translate('assistant_empty'),
+                                          style: textStyles.captionSans
+                                              .copyWith(
+                                                color: colors.textSecondary,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          children: [
+                                            for (final n in const [1, 2, 3])
+                                              ActionChip(
+                                                label: Text(
                                                   _presetQuestion(
                                                     language,
                                                     _module,
                                                     n,
                                                   ),
+                                                  style: textStyles.smallSans
+                                                      .copyWith(
+                                                        color:
+                                                            colors.textPrimary,
+                                                      ),
                                                 ),
+                                                backgroundColor:
+                                                    colors.surfaceNested,
+                                                side: BorderSide(
+                                                  color: colors.border,
+                                                ),
+                                                onPressed: sending
+                                                    ? null
+                                                    : () => _send(
+                                                        _presetQuestion(
+                                                          language,
+                                                          _module,
+                                                          n,
+                                                        ),
+                                                      ),
+                                              ),
+                                          ],
                                         ),
-                                    ],
-                                  ),
-                                ],
-                                for (final m in messages) _bubble(context, m),
-                                if (sending)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: Text(
-                                      language.translate('assistant_thinking'),
-                                      style: textStyles.captionSans.copyWith(
-                                        color: colors.accentAmber,
+                                      ],
+                                    );
+                                  }
+                                  cursor--;
+                                }
+                                if (cursor < messages.length) {
+                                  return _bubble(context, messages[cursor]);
+                                }
+                                cursor -= messages.length;
+                                if (sending) {
+                                  if (cursor == 0) {
+                                    return Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: Text(
+                                        language.translate(
+                                          'assistant_thinking',
+                                        ),
+                                        style: textStyles.captionSans.copyWith(
+                                          color: colors.accentAmber,
+                                        ),
                                       ),
+                                    );
+                                  }
+                                  cursor--;
+                                }
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 8),
+                                  child: Text(
+                                    language.resolveMessage(error!),
+                                    style: textStyles.captionSans.copyWith(
+                                      color: colors.accentRed,
                                     ),
                                   ),
-                                if (error != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: Text(
-                                      language.resolveMessage(error),
-                                      style: textStyles.captionSans.copyWith(
-                                        color: colors.accentRed,
-                                      ),
-                                    ),
-                                  ),
-                              ],
+                                );
+                              },
                             ),
                     ),
                     Container(

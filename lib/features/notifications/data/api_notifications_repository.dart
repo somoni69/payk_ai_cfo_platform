@@ -53,49 +53,62 @@ class ApiNotificationsRepository implements NotificationsRepository {
 
       // 1. Загрузка реальных логов аудита пользователей с /audit/logs
       final response = await auditFuture;
-      final body = response.data as Map<String, dynamic>;
-      final list = body['items'] as List<dynamic>? ?? [];
+      final body = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : const <String, dynamic>{};
+      final list = body['items'] is List
+          ? body['items'] as List<dynamic>
+          : const <dynamic>[];
 
-      List<AppNotification> notifications = list.map((item) {
-        final map = item as Map<String, dynamic>;
+      final notifications = <AppNotification>[];
+      for (final item in list) {
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
         final action = map['action'] ?? 'action';
         final username = map['user_name'] ?? map['username'] ?? '—';
         final entity = map['entity'] ?? '';
         final ip = map['ip_address'] ?? 'unknown';
 
-        return AppNotification(
-          id: 'audit_${map['id']}',
-          title: 'notif_audit_title',
-          description: 'notif_audit_desc',
-          params: {
-            'action': '$action',
-            'user': '$username',
-            'entity': '$entity',
-            'ip': '$ip',
-          },
-          type: NotificationType
-              .legalCalendar, // Налоговый и юр. календарь / к сведению
-          severity: NotificationSeverity.info,
-          dateTime: DateTime.parse(
-            map['created_at'] ?? DateTime.now().toIso8601String(),
+        notifications.add(
+          AppNotification(
+            id: 'audit_${map['id']}',
+            title: 'notif_audit_title',
+            description: 'notif_audit_desc',
+            params: {
+              'action': '$action',
+              'user': '$username',
+              'entity': '$entity',
+              'ip': '$ip',
+            },
+            type: NotificationType
+                .legalCalendar, // Налоговый и юр. календарь / к сведению
+            severity: NotificationSeverity.info,
+            dateTime:
+                DateTime.tryParse((map['created_at'] ?? '').toString()) ??
+                DateTime.now(),
+            isRead: false,
+            link: '/audit',
           ),
-          isRead: false,
-          link: '/audit',
         );
-      }).toList();
+      }
 
       // 2. Локальный аудит на лету (Проверка на ночные кассовые операции AUD-05)
       try {
         final cashRes = await cashFuture;
-        final Map<String, dynamic> cashBody =
-            cashRes.data as Map<String, dynamic>;
-        final cashList = cashBody['items'] as List<dynamic>? ?? [];
+        final cashBody = cashRes.data is Map
+            ? Map<String, dynamic>.from(cashRes.data as Map)
+            : const <String, dynamic>{};
+        final cashList = cashBody['items'] is List
+            ? cashBody['items'] as List<dynamic>
+            : const <dynamic>[];
 
         for (final item in cashList) {
-          final map = item as Map<String, dynamic>;
-          final dtStr = map['occurred_at'] ?? map['created_at'];
-          if (dtStr != null) {
-            final dt = DateTime.parse(dtStr).toLocal();
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final dtStr = (map['occurred_at'] ?? map['created_at'])?.toString();
+          final parsed = dtStr == null ? null : DateTime.tryParse(dtStr);
+          if (parsed != null) {
+            final dt = parsed.toLocal();
             // Считаем ночной операцией интервал с 23:00 вечера до 05:00 утра
             if (dt.hour >= 23 || dt.hour <= 5) {
               final amount = _formatAmount(map['amount']);
@@ -135,16 +148,20 @@ class ApiNotificationsRepository implements NotificationsRepository {
       // 3. Локальный аудит на лету (Поиск просроченных задач TASK-04)
       try {
         final tasksRes = await tasksFuture;
-        final Map<String, dynamic> tasksBody =
-            tasksRes.data as Map<String, dynamic>;
-        final tasksList = tasksBody['items'] as List<dynamic>? ?? [];
+        final tasksBody = tasksRes.data is Map
+            ? Map<String, dynamic>.from(tasksRes.data as Map)
+            : const <String, dynamic>{};
+        final tasksList = tasksBody['items'] is List
+            ? tasksBody['items'] as List<dynamic>
+            : const <dynamic>[];
 
         for (final item in tasksList) {
-          final map = item as Map<String, dynamic>;
-          final statusStr = map['status'] as String?;
-          final dueStr = map['due_date'] ?? map['dueDate'];
-          if (statusStr != 'done' && dueStr != null) {
-            final due = DateTime.parse(dueStr);
+          if (item is! Map) continue;
+          final map = Map<String, dynamic>.from(item);
+          final statusStr = map['status']?.toString();
+          final dueStr = (map['due_date'] ?? map['dueDate'])?.toString();
+          final due = dueStr == null ? null : DateTime.tryParse(dueStr);
+          if (statusStr != 'done' && due != null) {
             if (due.isBefore(DateTime.now())) {
               final formattedDue = formatLocalizedDateTimeForLocale(
                 due,
@@ -233,8 +250,10 @@ class ApiNotificationsRepository implements NotificationsRepository {
         return int.tryParse(raw?.toString() ?? '') ?? 0;
       }
       return 0;
-    } catch (_) {
-      return 0;
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
     }
   }
 
@@ -313,16 +332,16 @@ class ApiNotificationsRepository implements NotificationsRepository {
   @override
   Future<void> markAsRead(String id) async {
     try {
-      // Игнорируем для локально генерируемых аномалий
-      if (id.startsWith('anomaly_')) return;
-
-      final cleanId = id.replaceFirst('audit_', '');
-      try {
-        await _dio.post('/notifications/$cleanId/read');
-      } on DioException catch (error) {
-        final status = error.response?.statusCode;
-        if (status != 404 && status != 405) rethrow;
-        await _dio.patch('/notifications/$cleanId', data: {'is_read': true});
+      // Локально генерируемые аномалии отмечаем прочитанными в кэше без запроса.
+      if (!id.startsWith('anomaly_')) {
+        final cleanId = id.replaceFirst('audit_', '');
+        try {
+          await _dio.post('/notifications/$cleanId/read');
+        } on DioException catch (error) {
+          final status = error.response?.statusCode;
+          if (status != 404 && status != 405) rethrow;
+          await _dio.patch('/notifications/$cleanId', data: {'is_read': true});
+        }
       }
       final cached = _notificationsCache.valueOrNull;
       if (cached != null) {
@@ -336,7 +355,7 @@ class ApiNotificationsRepository implements NotificationsRepository {
       }
     } catch (e) {
       throw RepositoryFailure(
-        userFacingError(e, fallback: ErrorKeys.loadFailed),
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }

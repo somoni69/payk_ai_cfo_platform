@@ -37,6 +37,18 @@ class _CashTransactionTileState extends State<CashTransactionTile> {
   Transaction? _detail;
   bool _loadingDetail = false;
 
+  @override
+  void didUpdateWidget(covariant CashTransactionTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.transaction != widget.transaction) {
+      _detail = null;
+      if (oldWidget.transaction.id != widget.transaction.id) {
+        _expanded = false;
+        _loadingDetail = false;
+      }
+    }
+  }
+
   Transaction get _tx => _detail ?? widget.transaction;
 
   Future<void> _toggle() async {

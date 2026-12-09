@@ -11,27 +11,35 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
   final TasksRepository _repository;
 
   TasksBloc(this._repository) : super(TasksLoading()) {
-    on<LoadTasks>(_onLoadTasks, transformer: droppable());
+    on<LoadTasks>(_onLoadTasks, transformer: restartable());
     on<LoadTaskAnalytics>(_onLoadTaskAnalytics);
     on<UpdateTaskStatusRequested>(_onUpdateTaskStatusRequested);
     on<CreateTaskRequested>(_onCreateTaskRequested);
-    on<UpdateTaskRequested>(_onUpdateTaskRequested);
-    on<DeleteTaskRequested>(_onDeleteTaskRequested);
-    on<LoadMyTasks>(_onLoadMyTasks, transformer: droppable());
+    on<UpdateTaskRequested>(_onUpdateTaskRequested, transformer: sequential());
+    on<DeleteTaskRequested>(_onDeleteTaskRequested, transformer: sequential());
+    on<LoadMyTasks>(_onLoadMyTasks);
     on<CreatePersonalTaskRequested>(_onCreatePersonalTask);
-    on<UpdatePersonalTaskRequested>(_onUpdatePersonalTask);
-    on<DeletePersonalTaskRequested>(_onDeletePersonalTask);
-    on<AcknowledgeTaskRequested>(_onAcknowledgeTask);
-    on<SubmitTaskRequested>(_onSubmitTask);
-    on<AcceptTaskRequested>(_onAcceptTask);
-    on<RejectTaskRequested>(_onRejectTask);
-    on<CreateProjectRequested>(_onCreateProject);
-    on<UpdateProjectRequested>(_onUpdateProject);
-    on<DeleteProjectRequested>(_onDeleteProject);
+    on<UpdatePersonalTaskRequested>(
+      _onUpdatePersonalTask,
+      transformer: sequential(),
+    );
+    on<DeletePersonalTaskRequested>(
+      _onDeletePersonalTask,
+      transformer: sequential(),
+    );
+    on<AcknowledgeTaskRequested>(_onAcknowledgeTask, transformer: sequential());
+    on<SubmitTaskRequested>(_onSubmitTask, transformer: sequential());
+    on<AcceptTaskRequested>(_onAcceptTask, transformer: sequential());
+    on<RejectTaskRequested>(_onRejectTask, transformer: sequential());
+    on<CreateProjectRequested>(_onCreateProject, transformer: sequential());
+    on<UpdateProjectRequested>(_onUpdateProject, transformer: sequential());
+    on<DeleteProjectRequested>(_onDeleteProject, transformer: sequential());
   }
 
   Future<void> _onLoadTasks(LoadTasks event, Emitter<TasksState> emit) async {
-    final current = state is TasksLoaded ? state as TasksLoaded : null;
+    final current = (!event.clearCache && state is TasksLoaded)
+        ? state as TasksLoaded
+        : null;
     if (current != null) {
       emit(current.copyWith(isRefreshing: true, clearLoadError: true));
     } else {
@@ -39,13 +47,15 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     }
 
     try {
+      final reloadMeta =
+          current == null || event.forceRefresh || event.clearCache;
       final Future<List<Task>> tasksFuture = _repository.getTasks();
-      final Future<List<TaskProject>> projectsFuture = current != null
-          ? Future.value(current.projects)
-          : _repository.getProjects();
-      final Future<List<TaskAssignee>> assigneesFuture = current != null
-          ? Future.value(current.assignees)
-          : _repository.getAssignees();
+      final Future<List<TaskProject>> projectsFuture = reloadMeta
+          ? _repository.getProjects()
+          : Future.value(current.projects);
+      final Future<List<TaskAssignee>> assigneesFuture = reloadMeta
+          ? _repository.getAssignees()
+          : Future.value(current.assignees);
 
       final results = await Future.wait<Object>([
         tasksFuture,
@@ -56,29 +66,53 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
       final tasks = (results[0] as List).cast<Task>();
       final projects = (results[1] as List).cast<TaskProject>();
       final assignees = (results[2] as List).cast<TaskAssignee>();
+      final latest = (!event.clearCache && state is TasksLoaded)
+          ? state as TasksLoaded
+          : current;
 
       emit(
         TasksLoaded(
           tasks: tasks,
           projects: projects,
           assignees: assignees,
-          overloaded: current?.overloaded ?? const [],
-          criticalPath: current?.criticalPath ?? const [],
-          myTasks: current?.myTasks ?? const [],
-          assignedToMe: current?.assignedToMe ?? const [],
-          myTasksLoaded: current?.myTasksLoaded ?? false,
-          isMyTasksLoading: current?.isMyTasksLoading ?? false,
-          pendingStatusTaskIds: current?.pendingStatusTaskIds ?? const {},
-          lastStatusUpdateResult: current?.lastStatusUpdateResult,
-          isAnalyticsLoading: current?.isAnalyticsLoading ?? false,
-          analyticsLoaded: current?.analyticsLoaded ?? false,
-          analyticsError: current?.analyticsError,
+          overloaded: event.clearCache
+              ? const []
+              : (latest?.overloaded ?? const []),
+          criticalPath: event.clearCache
+              ? const []
+              : (latest?.criticalPath ?? const []),
+          myTasks: event.clearCache ? const [] : (latest?.myTasks ?? const []),
+          assignedToMe: event.clearCache
+              ? const []
+              : (latest?.assignedToMe ?? const []),
+          myTasksLoaded: event.clearCache
+              ? false
+              : (latest?.myTasksLoaded ?? false),
+          isMyTasksLoading: event.clearCache
+              ? false
+              : (latest?.isMyTasksLoading ?? false),
+          pendingStatusTaskIds: event.clearCache
+              ? const {}
+              : (latest?.pendingStatusTaskIds ?? const {}),
+          lastStatusUpdateResult: event.clearCache
+              ? null
+              : latest?.lastStatusUpdateResult,
+          isAnalyticsLoading: event.clearCache
+              ? false
+              : (latest?.isAnalyticsLoading ?? false),
+          analyticsLoaded: event.clearCache
+              ? false
+              : (latest?.analyticsLoaded ?? false),
+          analyticsError: event.clearCache ? null : latest?.analyticsError,
         ),
       );
     } catch (e) {
       final message = userFacingError(e, fallback: 'tasks_err_load');
-      if (current != null) {
-        emit(current.copyWith(isRefreshing: false, loadError: message));
+      final latest = (!event.clearCache && state is TasksLoaded)
+          ? state as TasksLoaded
+          : current;
+      if (latest != null) {
+        emit(latest.copyWith(isRefreshing: false, loadError: message));
       } else {
         emit(TasksError(message));
       }
@@ -91,6 +125,7 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
   ) async {
     if (state is! TasksLoaded) return;
     final current = state as TasksLoaded;
+    if (current.isAnalyticsLoading) return;
     emit(current.copyWith(isAnalyticsLoading: true, clearAnalyticsError: true));
 
     try {
@@ -99,8 +134,10 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
         _repository.getCriticalPath(),
       ]);
 
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           overloaded: (results[0] as List).cast<TaskOverload>(),
           criticalPath: (results[1] as List).cast<TaskCriticalPath>(),
           isAnalyticsLoading: false,
@@ -108,8 +145,10 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
         ),
       );
     } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           isAnalyticsLoading: false,
           analyticsError: userFacingError(e, fallback: ErrorKeys.loadFailed),
         ),
@@ -136,7 +175,11 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
       );
 
     emit(
-      current.copyWith(tasks: optimisticTasks, pendingStatusTaskIds: pending),
+      current.copyWith(
+        tasks: optimisticTasks,
+        pendingStatusTaskIds: pending,
+        clearActionMessage: true,
+      ),
     );
 
     try {
@@ -144,18 +187,22 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
         event.taskId,
         event.status,
       );
-      final finalTasks = List<Task>.from(current.tasks)
-        ..[targetIndex] = updated;
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
+      final finalTasks = [
+        for (final t in latest.tasks) t.id == updated.id ? updated : t,
+      ];
       final finalMyTasks = [
-        for (final t in current.myTasks) t.id == updated.id ? updated : t,
+        for (final t in latest.myTasks) t.id == updated.id ? updated : t,
       ];
       final finalAssigned = [
-        for (final t in current.assignedToMe) t.id == updated.id ? updated : t,
+        for (final t in latest.assignedToMe) t.id == updated.id ? updated : t,
       ];
-      final finalPending = Set<String>.from(pending)..remove(event.taskId);
+      final finalPending = Set<String>.from(latest.pendingStatusTaskIds)
+        ..remove(event.taskId);
 
       emit(
-        current.copyWith(
+        latest.copyWith(
           tasks: finalTasks,
           myTasks: finalMyTasks,
           assignedToMe: finalAssigned,
@@ -169,10 +216,17 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
         ),
       );
     } catch (e) {
-      final rollbackPending = Set<String>.from(pending)..remove(event.taskId);
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
+      final rollbackPending = Set<String>.from(latest.pendingStatusTaskIds)
+        ..remove(event.taskId);
+      final revertedTasks = [
+        for (final t in latest.tasks)
+          t.id == event.taskId ? t.copyWith(status: previousStatus) : t,
+      ];
       emit(
-        current.copyWith(
-          tasks: current.tasks,
+        latest.copyWith(
+          tasks: revertedTasks,
           pendingStatusTaskIds: rollbackPending,
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
@@ -211,16 +265,21 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final updated = await _repository.updateTask(event.task);
-      final tasks = [
-        for (final t in current.tasks) t.id == updated.id ? updated : t,
-      ];
-      emit(current.copyWith(tasks: tasks, actionMessage: 'tasks_saved'));
-    } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        _updateSingleTask(
+          latest,
+          updated,
+        ).copyWith(actionMessage: 'tasks_saved'),
+      );
+    } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
+      emit(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -232,16 +291,29 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       await _repository.deleteTask(event.taskId);
-      final tasks = current.tasks
-          .where((t) => t.id != event.taskId)
-          .toList(growable: false);
-      emit(current.copyWith(tasks: tasks, actionMessage: 'tasks_deleted'));
-    } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
+          tasks: latest.tasks
+              .where((t) => t.id != event.taskId)
+              .toList(growable: false),
+          myTasks: latest.myTasks
+              .where((t) => t.id != event.taskId)
+              .toList(growable: false),
+          assignedToMe: latest.assignedToMe
+              .where((t) => t.id != event.taskId)
+              .toList(growable: false),
+          actionMessage: 'tasks_deleted',
+        ),
+      );
+    } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
+      emit(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -254,6 +326,7 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
   ) async {
     if (state is! TasksLoaded) return;
     final current = state as TasksLoaded;
+    if (current.isMyTasksLoading) return;
     if (!event.forceRefresh && current.myTasksLoaded) return;
     emit(current.copyWith(isMyTasksLoading: true));
 
@@ -263,8 +336,10 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
         _repository.getAssignedToMe(),
       ]);
 
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           myTasks: (results[0] as List).cast<Task>(),
           assignedToMe: (results[1] as List).cast<Task>(),
           myTasksLoaded: true,
@@ -272,8 +347,10 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
         ),
       );
     } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           isMyTasksLoading: false,
           actionMessage: userFacingError(e, fallback: ErrorKeys.loadFailed),
         ),
@@ -286,18 +363,21 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final created = await _repository.createPersonalTask(event.input);
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
-          myTasks: [created, ...current.myTasks],
+        latest.copyWith(
+          myTasks: [created, ...latest.myTasks],
           actionMessage: 'tasks_created',
         ),
       );
     } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -309,19 +389,22 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final updated = await _repository.updatePersonalTask(
         event.taskId,
         event.input,
       );
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       final myTasks = [
-        for (final t in current.myTasks) t.id == updated.id ? updated : t,
+        for (final t in latest.myTasks) t.id == updated.id ? updated : t,
       ];
-      emit(current.copyWith(myTasks: myTasks, actionMessage: 'tasks_saved'));
+      emit(latest.copyWith(myTasks: myTasks, actionMessage: 'tasks_saved'));
     } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -333,16 +416,19 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       await _repository.deletePersonalTask(event.taskId);
-      final myTasks = current.myTasks
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
+      final myTasks = latest.myTasks
           .where((t) => t.id != event.taskId)
           .toList(growable: false);
-      emit(current.copyWith(myTasks: myTasks, actionMessage: 'tasks_deleted'));
+      emit(latest.copyWith(myTasks: myTasks, actionMessage: 'tasks_deleted'));
     } catch (e) {
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -354,13 +440,14 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final updated = await _repository.acknowledgeTask(event.taskId);
-      emit(_updateSingleTask(current, updated));
+      if (state is! TasksLoaded) return;
+      emit(_updateSingleTask(state as TasksLoaded, updated));
     } catch (e) {
+      if (state is! TasksLoaded) return;
       emit(
-        current.copyWith(
+        (state as TasksLoaded).copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -372,13 +459,14 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final updated = await _repository.submitTask(event.taskId);
-      emit(_updateSingleTask(current, updated));
+      if (state is! TasksLoaded) return;
+      emit(_updateSingleTask(state as TasksLoaded, updated));
     } catch (e) {
+      if (state is! TasksLoaded) return;
       emit(
-        current.copyWith(
+        (state as TasksLoaded).copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -390,13 +478,14 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final updated = await _repository.acceptTask(event.taskId);
-      emit(_updateSingleTask(current, updated));
+      if (state is! TasksLoaded) return;
+      emit(_updateSingleTask(state as TasksLoaded, updated));
     } catch (e) {
+      if (state is! TasksLoaded) return;
       emit(
-        current.copyWith(
+        (state as TasksLoaded).copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -408,16 +497,17 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final updated = await _repository.rejectTask(
         event.taskId,
         reason: event.reason,
       );
-      emit(_updateSingleTask(current, updated));
+      if (state is! TasksLoaded) return;
+      emit(_updateSingleTask(state as TasksLoaded, updated));
     } catch (e) {
+      if (state is! TasksLoaded) return;
       emit(
-        current.copyWith(
+        (state as TasksLoaded).copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -429,16 +519,18 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final project = await _repository.createProject(
         event.name,
         description: event.description,
       );
-      emit(current.copyWith(projects: [...current.projects, project]));
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
+      emit(latest.copyWith(projects: [...latest.projects, project]));
     } catch (e) {
+      if (state is! TasksLoaded) return;
       emit(
-        current.copyWith(
+        (state as TasksLoaded).copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -450,20 +542,22 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       final updated = await _repository.updateProject(
         event.projectId,
         name: event.name,
         description: event.description,
       );
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
       final projects = [
-        for (final p in current.projects) p.id == updated.id ? updated : p,
+        for (final p in latest.projects) p.id == updated.id ? updated : p,
       ];
-      emit(current.copyWith(projects: projects));
+      emit(latest.copyWith(projects: projects));
     } catch (e) {
+      if (state is! TasksLoaded) return;
       emit(
-        current.copyWith(
+        (state as TasksLoaded).copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -475,16 +569,18 @@ class TasksBloc extends Bloc<TasksEvent, TasksState> {
     Emitter<TasksState> emit,
   ) async {
     if (state is! TasksLoaded) return;
-    final current = state as TasksLoaded;
     try {
       await _repository.deleteProject(event.projectId);
-      final projects = current.projects
+      if (state is! TasksLoaded) return;
+      final latest = state as TasksLoaded;
+      final projects = latest.projects
           .where((p) => p.id != event.projectId)
           .toList(growable: false);
-      emit(current.copyWith(projects: projects));
+      emit(latest.copyWith(projects: projects));
     } catch (e) {
+      if (state is! TasksLoaded) return;
       emit(
-        current.copyWith(
+        (state as TasksLoaded).copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );

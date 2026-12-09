@@ -18,7 +18,17 @@ extension _TasksAnalysisBuilders on _TasksViewMixin {
         return const TasksAnalyticsShimmer();
       }
       return RefreshIndicator(
-        onRefresh: () => _refreshTasks(context),
+        onRefresh: () async {
+          final bloc = context.read<TasksBloc>();
+          bloc.add(const LoadTaskAnalytics(forceRefresh: true));
+          try {
+            await bloc.stream
+                .firstWhere(
+                  (state) => state is! TasksLoaded || !state.isAnalyticsLoading,
+                )
+                .timeout(const Duration(seconds: 15));
+          } catch (_) {}
+        },
         child: ListView(
           primary: false,
           physics: const AlwaysScrollableScrollPhysics(),
@@ -59,7 +69,17 @@ extension _TasksAnalysisBuilders on _TasksViewMixin {
     }
 
     return RefreshIndicator(
-      onRefresh: () => _refreshTasks(context),
+      onRefresh: () async {
+        final bloc = context.read<TasksBloc>();
+        bloc.add(const LoadTaskAnalytics(forceRefresh: true));
+        try {
+          await bloc.stream
+              .firstWhere(
+                (state) => state is! TasksLoaded || !state.isAnalyticsLoading,
+              )
+              .timeout(const Duration(seconds: 15));
+        } catch (_) {}
+      },
       child: ListView(
         primary: false,
         physics: const AlwaysScrollableScrollPhysics(),

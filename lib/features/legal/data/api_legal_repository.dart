@@ -87,9 +87,9 @@ class ApiLegalRepository
         id: (map['id'] ?? '').toString(),
         title: map['title'] ?? 'Договор',
         body: map['body'] ?? '',
-        createdAt: DateTime.parse(
-          map['created_at'] ?? DateTime.now().toIso8601String(),
-        ),
+        createdAt:
+            (DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+            DateTime.now()),
       );
     } catch (error) {
       if (error is DioException && CancelToken.isCancel(error)) rethrow;
@@ -122,9 +122,9 @@ class ApiLegalRepository
           category: map['category'],
           body: map['body'] ?? '',
           sourceUrl: map['source_url'] ?? map['sourceUrl'],
-          createdAt: DateTime.parse(
-            map['created_at'] ?? DateTime.now().toIso8601String(),
-          ),
+          createdAt:
+              (DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+              DateTime.now()),
         );
       }).toList();
     } catch (e) {
@@ -149,10 +149,10 @@ class ApiLegalRepository
           id: (map['id'] ?? '').toString(),
           title: map['title'] ?? '',
           type: map['type'] ?? 'OTHER',
-          dueDate: DateTime.parse(
-            map['due_date'] ?? DateTime.now().toIso8601String(),
-          ),
-          amount: map['amount'],
+          dueDate:
+              (DateTime.tryParse(map['due_date']?.toString() ?? '') ??
+              DateTime.now()),
+          amount: map['amount']?.toString(),
           note: map['note'],
           isDone: map['is_done'] ?? false,
           daysLeft: map['days_left'],
@@ -182,10 +182,10 @@ class ApiLegalRepository
         id: (map['id'] ?? '').toString(),
         title: map['title'] ?? '',
         type: map['type'] ?? 'OTHER',
-        dueDate: DateTime.parse(
-          map['due_date'] ?? DateTime.now().toIso8601String(),
-        ),
-        amount: map['amount'],
+        dueDate:
+            (DateTime.tryParse(map['due_date']?.toString() ?? '') ??
+            DateTime.now()),
+        amount: map['amount']?.toString(),
         note: map['note'],
         isDone: map['is_done'] ?? false,
         daysLeft: map['days_left'],
@@ -229,9 +229,9 @@ class ApiLegalRepository
       category: map['category'],
       body: map['body'] ?? '',
       sourceUrl: map['source_url'] ?? map['sourceUrl'],
-      createdAt: DateTime.parse(
-        map['created_at'] ?? DateTime.now().toIso8601String(),
-      ),
+      createdAt:
+          (DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+          DateTime.now()),
     );
   }
 
@@ -240,10 +240,10 @@ class ApiLegalRepository
       id: (map['id'] ?? '').toString(),
       title: map['title'] ?? '',
       type: map['type'] ?? 'OTHER',
-      dueDate: DateTime.parse(
-        map['due_date'] ?? DateTime.now().toIso8601String(),
-      ),
-      amount: map['amount'],
+      dueDate:
+          (DateTime.tryParse(map['due_date']?.toString() ?? '') ??
+          DateTime.now()),
+      amount: map['amount']?.toString(),
       note: map['note'],
       isDone: map['is_done'] ?? false,
       daysLeft: map['days_left'],
@@ -365,27 +365,45 @@ class ApiLegalRepository
     String? body,
     String? category,
   }) async {
-    final response = await _apiClient.dio.patch(
-      '/legal/templates/$id',
-      data: {'name': ?name, 'body': ?body, 'category': ?category},
-    );
-    _templatesCache.invalidate();
-    return _mapTemplate(Map<String, dynamic>.from(response.data as Map));
+    try {
+      final response = await _apiClient.dio.patch(
+        '/legal/templates/$id',
+        data: {'name': ?name, 'body': ?body, 'category': ?category},
+      );
+      _templatesCache.invalidate();
+      return _mapTemplate(Map<String, dynamic>.from(response.data as Map));
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
+    }
   }
 
   @override
   Future<void> deleteTemplate(String id) async {
-    await _apiClient.dio.delete('/legal/templates/$id');
-    _templatesCache.invalidate();
+    try {
+      await _apiClient.dio.delete('/legal/templates/$id');
+      _templatesCache.invalidate();
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
+    }
   }
 
   @override
   Future<List<int>> exportGeneratedContract(String contractId) async {
-    final response = await _apiClient.dio.get<List<int>>(
-      '/legal/contracts/$contractId/export',
-      options: Options(responseType: ResponseType.bytes),
-    );
-    return response.data ?? <int>[];
+    try {
+      final response = await _apiClient.dio.get<List<int>>(
+        '/legal/contracts/$contractId/export',
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return response.data ?? <int>[];
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
   }
 
   @override

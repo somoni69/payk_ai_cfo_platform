@@ -171,12 +171,22 @@ class _PaykLaunchSplashOverlayState extends State<PaykLaunchSplashOverlay>
     super.didChangeDependencies();
     if (!_precached) {
       _precached = true;
+      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+      final iconPx = (84 * dpr).ceil().clamp(1, 512);
+      final wordmarkPx = (54 * dpr).ceil().clamp(1, 512);
       unawaited(
-        precacheImage(const AssetImage(_iconAsset), context).catchError((_) {}),
+        precacheImage(
+          ResizeImage(
+            const AssetImage(_iconAsset),
+            width: iconPx,
+            height: iconPx,
+          ),
+          context,
+        ).catchError((_) {}),
       );
       unawaited(
         precacheImage(
-          const AssetImage(_wordmarkAsset),
+          ResizeImage(const AssetImage(_wordmarkAsset), height: wordmarkPx),
           context,
         ).catchError((_) {}),
       );
@@ -300,6 +310,22 @@ class _PaykLaunchSplashOverlayState extends State<PaykLaunchSplashOverlay>
                                       _iconAsset,
                                       width: 84,
                                       height: 84,
+                                      cacheWidth:
+                                          (84 *
+                                                  (MediaQuery.maybeDevicePixelRatioOf(
+                                                        context,
+                                                      ) ??
+                                                      2.0))
+                                              .ceil()
+                                              .clamp(1, 512),
+                                      cacheHeight:
+                                          (84 *
+                                                  (MediaQuery.maybeDevicePixelRatioOf(
+                                                        context,
+                                                      ) ??
+                                                      2.0))
+                                              .ceil()
+                                              .clamp(1, 512),
                                       fit: BoxFit.cover,
                                       filterQuality: FilterQuality.high,
                                       semanticLabel: 'PAYK Business',

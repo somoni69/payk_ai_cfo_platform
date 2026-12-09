@@ -10,11 +10,12 @@ abstract class TasksEvent extends Equatable {
 
 class LoadTasks extends TasksEvent {
   final bool forceRefresh;
+  final bool clearCache;
 
-  const LoadTasks({this.forceRefresh = false});
+  const LoadTasks({this.forceRefresh = false, this.clearCache = false});
 
   @override
-  List<Object?> get props => [forceRefresh];
+  List<Object?> get props => [forceRefresh, clearCache];
 }
 
 class LoadTaskAnalytics extends TasksEvent {

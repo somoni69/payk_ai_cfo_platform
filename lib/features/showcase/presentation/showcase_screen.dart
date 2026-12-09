@@ -7,6 +7,7 @@ import '../../../core/localization/language_cubit.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/routing/payk_back.dart';
 import '../../../core/theme/theme_extensions.dart';
+import '../../../presentation/widgets/image_cache_extent.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../../auth/bloc/auth_state.dart';
 import '../domain/showcase_models.dart';
@@ -21,6 +22,7 @@ class ShowcaseScreen extends StatefulWidget {
 
 class _ShowcaseScreenState extends State<ShowcaseScreen> {
   var _loading = true;
+  var _busy = false;
   String? _error;
   ShowcaseList? _list;
 
@@ -54,8 +56,11 @@ class _ShowcaseScreenState extends State<ShowcaseScreen> {
   }
 
   Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
+    _busy = true;
     try {
       await action();
+      if (!mounted) return;
       await _load();
     } catch (error) {
       if (!mounted) return;
@@ -63,6 +68,8 @@ class _ShowcaseScreenState extends State<ShowcaseScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(language.resolveMessage(error.toString()))),
       );
+    } finally {
+      _busy = false;
     }
   }
 
@@ -73,7 +80,7 @@ class _ShowcaseScreenState extends State<ShowcaseScreen> {
       useSafeArea: true,
       builder: (context) => _ShowcaseEditor(card: card),
     );
-    if (saved == true) await _load();
+    if (saved == true && mounted) await _load();
   }
 
   Future<void> _delete(ShowcaseCard card) async {
@@ -98,7 +105,7 @@ class _ShowcaseScreenState extends State<ShowcaseScreen> {
         ],
       ),
     );
-    if (ok == true) await _run(() => _repo.delete(card.id));
+    if (ok == true && mounted) await _run(() => _repo.delete(card.id));
   }
 
   Future<void> _move(int index, int delta) async {
@@ -240,7 +247,9 @@ class _ShowcaseScreenState extends State<ShowcaseScreen> {
         ],
       ),
     );
-    if (ok == true) await _run(() => _repo.setAllActive(active: false));
+    if (ok == true && mounted) {
+      await _run(() => _repo.setAllActive(active: false));
+    }
   }
 }
 
@@ -360,6 +369,8 @@ class _CardTile extends StatelessWidget {
                     ApiClient().mediaUrl(image),
                     width: 56,
                     height: 56,
+                    cacheWidth: thumbCacheExtent(context, 56),
+                    cacheHeight: thumbCacheExtent(context, 56),
                     fit: BoxFit.cover,
                     errorBuilder: (_, _, _) =>
                         const SizedBox(width: 56, height: 56),
@@ -490,13 +501,18 @@ class _ShowcaseEditorState extends State<_ShowcaseEditor> {
 
   Future<void> _pickDate(bool start) async {
     final current = DateTime.tryParse((start ? _starts : _ends) ?? '');
+    final firstDate = DateTime(2024);
+    final lastDate = DateTime(2035);
+    var initial = current ?? DateTime.now();
+    if (initial.isBefore(firstDate)) initial = firstDate;
+    if (initial.isAfter(lastDate)) initial = lastDate;
     final picked = await showDatePicker(
       context: context,
-      initialDate: current ?? DateTime.now(),
-      firstDate: DateTime(2024),
-      lastDate: DateTime(2035),
+      initialDate: initial,
+      firstDate: firstDate,
+      lastDate: lastDate,
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     final text =
         '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
     setState(() {
@@ -513,7 +529,7 @@ class _ShowcaseEditorState extends State<_ShowcaseEditor> {
       type: FileType.image,
       withData: true,
     );
-    final file = result?.files.single;
+    final file = result?.files.firstOrNull;
     final bytes = file?.bytes;
     if (!mounted || file == null || bytes == null) return;
     final repo = context.read<ShowcaseRepository>();
@@ -682,6 +698,7 @@ class _ShowcaseEditorState extends State<_ShowcaseEditor> {
               child: Image.network(
                 ApiClient().mediaUrl(_imageUrl),
                 height: 120,
+                cacheHeight: thumbCacheExtent(context, 120),
                 fit: BoxFit.cover,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),

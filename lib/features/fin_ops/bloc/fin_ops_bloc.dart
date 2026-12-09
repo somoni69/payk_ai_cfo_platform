@@ -16,32 +16,75 @@ class FinOpsBloc extends Bloc<FinOpsEvent, FinOpsState> {
 
   FinOpsBloc(this._repository, this._branchesRepository)
     : super(FinOpsInitial()) {
-    on<LoadFinOpsData>(_onLoadFinOpsData);
+    // Loads restart (a pull-to-refresh supersedes a stale in-flight load);
+    // mutations queue so two quick taps never race each other. `droppable()`
+    // is avoided on purpose: it deadlocks `bloc.close()` under FakeAsync.
+    on<LoadFinOpsData>(_onLoadFinOpsData, transformer: restartable());
     on<CreateEncashmentRequested>(
-      _onCreateEncashmentRequested,
-      transformer: droppable(),
+      (e, emit) => _mutate(
+        emit,
+        () => _repository.createEncashment(
+          registerId: e.registerId,
+          responsibleEmployeeId: e.responsibleEmployeeId,
+          amount: e.amount,
+          bankId: e.bankId,
+          note: e.note,
+        ),
+      ),
+      transformer: sequential(),
     );
     on<CreateStoreTransferRequested>(
-      _onCreateStoreTransferRequested,
-      transformer: droppable(),
+      (e, emit) => _mutate(
+        emit,
+        () => _repository.createStoreTransfer(
+          fromBranch: e.fromBranch,
+          toBranch: e.toBranch,
+          amount: e.amount,
+        ),
+      ),
+      transformer: sequential(),
     );
     on<UpdateTransferStatusRequested>(
-      _onUpdateTransferStatusRequested,
-      transformer: droppable(),
+      (e, emit) => _mutate(
+        emit,
+        () => _repository.updateTransferStatus(
+          transferId: e.transferId,
+          status: e.status,
+        ),
+      ),
+      transformer: sequential(),
     );
     on<CreateFinancialAidRequested>(
-      _onCreateFinancialAidRequested,
-      transformer: droppable(),
+      (e, emit) => _mutate(
+        emit,
+        () => _repository.createFinancialAid(
+          employeeId: e.employeeId,
+          amount: e.amount,
+          deductFromSalary: e.deductFromSalary,
+          registerId: e.registerId,
+        ),
+      ),
+      transformer: sequential(),
     );
     on<RepayFinancialAidRequested>(
-      _onRepayFinancialAidRequested,
-      transformer: droppable(),
+      (e, emit) => _mutate(
+        emit,
+        () => _repository.repayFinancialAid(aidId: e.aidId, amount: e.amount),
+      ),
+      transformer: sequential(),
     );
-    on<CreateBankRequested>(_onCreateBank, transformer: droppable());
-    on<DeleteBankRequested>(_onDeleteBank, transformer: droppable());
+    on<CreateBankRequested>(
+      (e, emit) => _mutate(emit, () => _repository.createBank(name: e.name)),
+      transformer: sequential(),
+    );
+    on<DeleteBankRequested>(
+      (e, emit) => _mutate(emit, () => _repository.deleteBank(e.id)),
+      transformer: sequential(),
+    );
     on<CancelStoreTransferRequested>(
-      _onCancelTransfer,
-      transformer: droppable(),
+      (e, emit) =>
+          _mutate(emit, () => _repository.cancelStoreTransfer(e.transferId)),
+      transformer: sequential(),
     );
   }
 
@@ -58,149 +101,78 @@ class FinOpsBloc extends Bloc<FinOpsEvent, FinOpsState> {
     LoadFinOpsData event,
     Emitter<FinOpsState> emit,
   ) async {
-    if (state is! FinOpsLoaded || event.forceRefresh) {
-      emit(FinOpsLoading());
-    }
+    // Keep the loaded data on screen during a refresh (no shimmer flash);
+    // the shimmer is only for the very first load or a load after an error.
+    if (state is! FinOpsLoaded) emit(FinOpsLoading());
     try {
-      final banks = await _repository.getBankAccounts();
-      final encashments = await _repository.getEncashments();
-      final transfers = await _repository.getStoreTransfers();
-      final aids = await _repository.getFinancialAids();
-      final branches = await _branchesRepository.getBranches();
-      // Balances and the responsible list are helpers for forms; a role without
-      // them still sees its operations, so a failure there is reported only.
-      final balances = await _optional(_repository.getBranchBalances);
-      final responsibles = await _optional(_repository.getResponsibleOptions);
+      final results = await Future.wait<List<Object?>>([
+        _repository.getBankAccounts(),
+        _repository.getEncashments(),
+        _repository.getStoreTransfers(),
+        _repository.getFinancialAids(),
+        _branchesRepository.getBranches(),
+        // Balances and the responsible list are helpers for forms; a role
+        // without them still sees its operations, so a failure there is
+        // reported only.
+        _optional(_repository.getBranchBalances),
+        _optional(_repository.getResponsibleOptions),
+      ]);
+      if (emit.isDone) return;
+      final previous = state;
       emit(
         FinOpsLoaded(
-          bankAccounts: banks,
-          encashments: encashments,
-          storeTransfers: transfers,
-          financialAids: aids,
-          branches: branches,
-          branchBalances: balances,
-          responsibleOptions: responsibles,
+          bankAccounts: results[0].cast(),
+          encashments: results[1].cast(),
+          storeTransfers: results[2].cast(),
+          financialAids: results[3].cast(),
+          branches: results[4].cast(),
+          branchBalances: results[5].cast(),
+          responsibleOptions: results[6].cast(),
+          revision: previous is FinOpsLoaded ? previous.revision + 1 : 0,
         ),
       );
     } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
+      if (emit.isDone) return;
+      final current = state;
+      if (current is FinOpsLoaded) {
+        // A failed refresh must not wipe what the user is looking at.
+        emit(
+          current.copyWith(
+            message: userFacingError(e),
+            revision: current.revision + 1,
+          ),
+        );
+      } else {
+        emit(FinOpsError(userFacingError(e)));
+      }
     }
   }
 
-  Future<void> _onCreateEncashmentRequested(
-    CreateEncashmentRequested event,
+  Future<void> _mutate(
     Emitter<FinOpsState> emit,
+    Future<Object?> Function() action,
   ) async {
-    try {
-      await _repository.createEncashment(
-        registerId: event.registerId,
-        responsibleEmployeeId: event.responsibleEmployeeId,
-        amount: event.amount,
-        bankId: event.bankId,
-        note: event.note,
-      );
-      add(const LoadFinOpsData(forceRefresh: true));
-    } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
+    final before = state;
+    if (before is FinOpsLoaded && before.message != null) {
+      emit(before.copyWith(clearMessage: true));
     }
-  }
-
-  Future<void> _onCreateStoreTransferRequested(
-    CreateStoreTransferRequested event,
-    Emitter<FinOpsState> emit,
-  ) async {
     try {
-      await _repository.createStoreTransfer(
-        fromBranch: event.fromBranch,
-        toBranch: event.toBranch,
-        amount: event.amount,
-      );
+      await action();
+      if (emit.isDone) return;
       add(const LoadFinOpsData(forceRefresh: true));
     } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
-    }
-  }
-
-  Future<void> _onUpdateTransferStatusRequested(
-    UpdateTransferStatusRequested event,
-    Emitter<FinOpsState> emit,
-  ) async {
-    try {
-      await _repository.updateTransferStatus(
-        transferId: event.transferId,
-        status: event.status,
-      );
-      add(const LoadFinOpsData(forceRefresh: true));
-    } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
-    }
-  }
-
-  Future<void> _onCreateFinancialAidRequested(
-    CreateFinancialAidRequested event,
-    Emitter<FinOpsState> emit,
-  ) async {
-    try {
-      await _repository.createFinancialAid(
-        employeeId: event.employeeId,
-        amount: event.amount,
-        deductFromSalary: event.deductFromSalary,
-        registerId: event.registerId,
-      );
-      add(const LoadFinOpsData(forceRefresh: true));
-    } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
-    }
-  }
-
-  Future<void> _onRepayFinancialAidRequested(
-    RepayFinancialAidRequested event,
-    Emitter<FinOpsState> emit,
-  ) async {
-    try {
-      await _repository.repayFinancialAid(
-        aidId: event.aidId,
-        amount: event.amount,
-      );
-      add(const LoadFinOpsData(forceRefresh: true));
-    } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
-    }
-  }
-
-  Future<void> _onCreateBank(
-    CreateBankRequested event,
-    Emitter<FinOpsState> emit,
-  ) async {
-    try {
-      await _repository.createBank(name: event.name);
-      add(const LoadFinOpsData(forceRefresh: true));
-    } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
-    }
-  }
-
-  Future<void> _onDeleteBank(
-    DeleteBankRequested event,
-    Emitter<FinOpsState> emit,
-  ) async {
-    try {
-      await _repository.deleteBank(event.id);
-      add(const LoadFinOpsData(forceRefresh: true));
-    } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
-    }
-  }
-
-  Future<void> _onCancelTransfer(
-    CancelStoreTransferRequested event,
-    Emitter<FinOpsState> emit,
-  ) async {
-    try {
-      await _repository.cancelStoreTransfer(event.transferId);
-      add(const LoadFinOpsData(forceRefresh: true));
-    } catch (e) {
-      emit(FinOpsError(userFacingError(e)));
+      if (emit.isDone) return;
+      final current = state;
+      if (current is FinOpsLoaded) {
+        emit(
+          current.copyWith(
+            message: userFacingError(e),
+            revision: current.revision + 1,
+          ),
+        );
+      } else {
+        emit(FinOpsError(userFacingError(e)));
+      }
     }
   }
 }

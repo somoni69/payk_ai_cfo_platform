@@ -198,99 +198,89 @@ Future<void> _showCreateAccountSheet(BuildContext context) async {
   final balanceCtrl = TextEditingController(text: '0');
   String currency = 'TJS';
 
-  try {
-    await LedgerBottomSheet.show(
-      context: context,
-      title: language.translate('dashboard_account_add'),
-      builder: (context, setSheetState) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: nameCtrl,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('dashboard_account_name'),
-              ),
+  final dashboardBloc = context.read<DashboardBloc>();
+
+  await LedgerBottomSheet.show(
+    context: context,
+    title: language.translate('dashboard_account_add'),
+    disposables: [nameCtrl, bankCtrl, numberCtrl, balanceCtrl],
+    builder: (sheetContext, setSheetState) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: nameCtrl,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('dashboard_account_name'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: bankCtrl,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('dashboard_account_bank'),
-              ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: bankCtrl,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('dashboard_account_bank'),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: numberCtrl,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('dashboard_account_number'),
-              ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: numberCtrl,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('dashboard_account_number'),
             ),
-            const SizedBox(height: 12),
-            ExpansibleWidget<String>.selection(
-              cardPadding: EdgeInsets.zero,
-              tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-              title: Text(
-                currency,
-                style: textStyles.bodySans.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              items: const ['TJS', 'USD', 'EUR', 'RUB'],
-              selectedValue: currency,
-              itemLabelBuilder: (c) => c,
-              onSelected: (v) => setSheetState(() => currency = v),
+          ),
+          const SizedBox(height: 12),
+          ExpansibleWidget<String>.selection(
+            cardPadding: EdgeInsets.zero,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+            title: Text(
+              currency,
+              style: textStyles.bodySans.copyWith(fontWeight: FontWeight.w500),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: balanceCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('dashboard_account_balance'),
-              ),
+            items: const ['TJS', 'USD', 'EUR', 'RUB'],
+            selectedValue: currency,
+            itemLabelBuilder: (c) => c,
+            onSelected: (v) => setSheetState(() => currency = v),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: balanceCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('dashboard_account_balance'),
             ),
-          ],
-        );
-      },
-      footerBuilder: (context, setSheetState) {
-        return ElevatedButton(
-          onPressed: () {
-            final name = nameCtrl.text.trim();
-            if (name.isEmpty) return;
-            final balance =
-                parseLocalizedNumber(context, balanceCtrl.text.trim()) ?? 0;
-            context.read<DashboardBloc>().add(
-              CreateAccountRequested(
-                name: name,
-                bank: bankCtrl.text.trim().isEmpty
-                    ? null
-                    : bankCtrl.text.trim(),
-                number: numberCtrl.text.trim().isEmpty
-                    ? null
-                    : numberCtrl.text.trim(),
-                currency: currency,
-                balance: balance,
-              ),
-            );
-            Navigator.pop(context);
-          },
-          child: Text(language.translate('common_create')),
-        );
-      },
-    );
-  } finally {
-    nameCtrl.dispose();
-    bankCtrl.dispose();
-    numberCtrl.dispose();
-    balanceCtrl.dispose();
-  }
+          ),
+        ],
+      );
+    },
+    footerBuilder: (sheetContext, setSheetState) {
+      return ElevatedButton(
+        onPressed: () {
+          final name = nameCtrl.text.trim();
+          if (name.isEmpty) return;
+          final balance =
+              parseLocalizedNumber(sheetContext, balanceCtrl.text.trim()) ?? 0;
+          dashboardBloc.add(
+            CreateAccountRequested(
+              name: name,
+              bank: bankCtrl.text.trim().isEmpty ? null : bankCtrl.text.trim(),
+              number: numberCtrl.text.trim().isEmpty
+                  ? null
+                  : numberCtrl.text.trim(),
+              currency: currency,
+              balance: balance,
+            ),
+          );
+          Navigator.pop(sheetContext);
+        },
+        child: Text(language.translate('common_create')),
+      );
+    },
+  );
 }
 
 class _CurrencyConverterCard extends StatefulWidget {

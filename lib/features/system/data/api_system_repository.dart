@@ -17,7 +17,11 @@ class ApiSystemRepository implements SystemRepository {
         final m = Map<String, dynamic>.from(raw);
         return BackupFile(
           name: (m['name'] ?? '').toString(),
-          size: (m['size'] as num?)?.toInt() ?? 0,
+          size: switch (m['size']) {
+            final num n => n.toInt(),
+            final Object v => num.tryParse(v.toString())?.toInt() ?? 0,
+            null => 0,
+          },
         );
       }).toList();
     } catch (e) {

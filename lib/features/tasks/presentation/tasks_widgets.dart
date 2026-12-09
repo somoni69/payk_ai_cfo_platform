@@ -1,6 +1,6 @@
 part of 'tasks_screen.dart';
 
-class AnimatedCheckbox extends StatefulWidget {
+class AnimatedCheckbox extends StatelessWidget {
   final bool value;
   final bool isPending;
   final bool isEnabled;
@@ -19,76 +19,18 @@ class AnimatedCheckbox extends StatefulWidget {
   });
 
   @override
-  State<AnimatedCheckbox> createState() => _AnimatedCheckboxState();
-}
-
-class _AnimatedCheckboxState extends State<AnimatedCheckbox>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _scaleAnimation;
-  late Animation<double> _checkScaleAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 250),
-      vsync: this,
-    );
-
-    _scaleAnimation = TweenSequence<double>([
-      TweenSequenceItem(tween: Tween<double>(begin: 1.0, end: 0.8), weight: 30),
-      TweenSequenceItem(
-        tween: Tween<double>(begin: 0.8, end: 1.15),
-        weight: 40,
-      ),
-      TweenSequenceItem(
-        tween: Tween<double>(begin: 1.15, end: 1.0),
-        weight: 30,
-      ),
-    ]).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
-
-    _checkScaleAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.4, 1.0, curve: Curves.elasticOut),
-    );
-
-    if (widget.value) {
-      _controller.value = 1.0;
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant AnimatedCheckbox oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.value != oldWidget.value) {
-      if (widget.value) {
-        _controller.forward();
-      } else {
-        _controller.reverse();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final colors = context.colors;
-    final isInteractive = widget.isEnabled && !widget.isPending;
-    void handleToggle() => widget.onChanged(!widget.value);
+    final isInteractive = isEnabled && !isPending;
+    void handleToggle() => onChanged(!value);
 
     return Semantics(
       container: true,
-      label: widget.semanticLabel,
-      value: widget.isPending ? widget.pendingSemanticLabel : null,
-      checked: widget.value,
+      label: semanticLabel,
+      value: isPending ? pendingSemanticLabel : null,
+      checked: value,
       enabled: isInteractive,
-      liveRegion: widget.isPending,
+      liveRegion: isPending,
       onTap: isInteractive ? handleToggle : null,
       child: SizedBox(
         width: 48,
@@ -98,49 +40,49 @@ class _AnimatedCheckboxState extends State<AnimatedCheckbox>
             behavior: HitTestBehavior.opaque,
             onTap: isInteractive ? handleToggle : null,
             child: Center(
-              child: ScaleTransition(
-                scale: _scaleAnimation,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: !widget.isEnabled
-                          ? colors.textSecondary.withValues(alpha: 0.2)
-                          : widget.isPending
-                          ? colors.accentGreen.withValues(alpha: 0.4)
-                          : (widget.value
-                                ? colors.accentGreen
-                                : colors.textSecondary.withValues(alpha: 0.4)),
-                      width: 1.5,
-                    ),
-                    color: widget.value
-                        ? colors.accentGreen.withValues(alpha: 0.15)
-                        : Colors.transparent,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: !isEnabled
+                        ? colors.textSecondary.withValues(alpha: 0.2)
+                        : isPending
+                        ? colors.accentGreen.withValues(alpha: 0.4)
+                        : (value
+                              ? colors.accentGreen
+                              : colors.textSecondary.withValues(alpha: 0.4)),
+                    width: 1.5,
                   ),
-                  child: widget.isPending
-                      ? Padding(
-                          padding: const EdgeInsets.all(5.0),
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            valueColor: AlwaysStoppedAnimation<Color>(
-                              colors.accentGreen,
-                            ),
-                          ),
-                        )
-                      : ScaleTransition(
-                          scale: _checkScaleAnimation,
-                          child: widget.value
-                              ? Icon(
-                                  TablerIcons.check,
-                                  size: LedgerIconSize.md,
-                                  color: colors.accentGreen,
-                                )
-                              : const SizedBox.shrink(),
-                        ),
+                  color: value
+                      ? colors.accentGreen.withValues(alpha: 0.15)
+                      : Colors.transparent,
                 ),
+                child: isPending
+                    ? Padding(
+                        padding: const EdgeInsets.all(5.0),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            colors.accentGreen,
+                          ),
+                        ),
+                      )
+                    : AnimatedScale(
+                        scale: value ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOutBack,
+                        child: value
+                            ? Icon(
+                                TablerIcons.check,
+                                size: LedgerIconSize.md,
+                                color: colors.accentGreen,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
               ),
             ),
           ),
@@ -371,25 +313,28 @@ class _GanttTaskTab extends StatelessWidget {
                       child: Stack(
                         children: [
                           Positioned.fill(
-                            child: CustomPaint(
-                              painter: _GanttHeaderPainter(
-                                timelineStart: timelineStart,
-                                columnCount: columnCount,
-                                bucketDays: bucketDays,
-                                dayColumnWidth: _dayColumnWidth,
-                                taskColumnWidth: _taskColumnWidth,
-                                backgroundColor: colors.surfaceNested,
-                                borderColor: colors.border,
-                                normalTextStyle: textStyles.smallMono.copyWith(
-                                  fontSize: 9,
-                                  color: colors.textSecondary,
+                            child: RepaintBoundary(
+                              child: CustomPaint(
+                                painter: _GanttHeaderPainter(
+                                  timelineStart: timelineStart,
+                                  columnCount: columnCount,
+                                  bucketDays: bucketDays,
+                                  dayColumnWidth: _dayColumnWidth,
+                                  taskColumnWidth: _taskColumnWidth,
+                                  backgroundColor: colors.surfaceNested,
+                                  borderColor: colors.border,
+                                  normalTextStyle: textStyles.smallMono
+                                      .copyWith(
+                                        fontSize: 9,
+                                        color: colors.textSecondary,
+                                      ),
+                                  todayTextStyle: textStyles.smallMono.copyWith(
+                                    fontSize: 9,
+                                    color: colors.brand,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                  monthNames: monthNames,
                                 ),
-                                todayTextStyle: textStyles.smallMono.copyWith(
-                                  fontSize: 9,
-                                  color: colors.brand,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                                monthNames: monthNames,
                               ),
                             ),
                           ),
@@ -696,7 +641,7 @@ class _GanttHeaderPainter extends CustomPainter {
         oldDelegate.borderColor != borderColor ||
         oldDelegate.normalTextStyle != normalTextStyle ||
         oldDelegate.todayTextStyle != todayTextStyle ||
-        oldDelegate.monthNames != monthNames;
+        !listEquals(oldDelegate.monthNames, monthNames);
   }
 }
 

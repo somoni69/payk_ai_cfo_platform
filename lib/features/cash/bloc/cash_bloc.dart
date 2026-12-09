@@ -26,7 +26,10 @@ class CashBloc extends Bloc<CashEvent, CashState> {
       _onUpdateTransactionRequested,
       transformer: droppable(),
     );
-    on<DeleteTransactionRequested>(_onDeleteTransactionRequested);
+    on<DeleteTransactionRequested>(
+      _onDeleteTransactionRequested,
+      transformer: sequential(),
+    );
     on<OpenShiftRequested>(_onOpenShiftRequested, transformer: droppable());
     on<CloseShiftRequested>(_onCloseShiftRequested, transformer: droppable());
     on<SearchFilterChanged>(
@@ -39,7 +42,9 @@ class CashBloc extends Bloc<CashEvent, CashState> {
     LoadCashData event,
     Emitter<CashState> emit,
   ) async {
-    final currentLoaded = state is CashLoaded ? state as CashLoaded : null;
+    final currentLoaded = (!event.resetFilters && state is CashLoaded)
+        ? state as CashLoaded
+        : null;
 
     if (currentLoaded == null) {
       emit(CashLoading());
@@ -125,6 +130,7 @@ class CashBloc extends Bloc<CashEvent, CashState> {
     final current = state as CashLoaded;
 
     final filtersChanged =
+        event.query != current.query ||
         event.filterType != current.filterType ||
         event.paymentMethod != current.paymentMethod ||
         event.registerId != current.registerId ||
@@ -174,8 +180,9 @@ class CashBloc extends Bloc<CashEvent, CashState> {
       dateTo: event.dateTo,
     );
 
+    final latest = state is CashLoaded ? state as CashLoaded : current;
     emit(
-      current.copyWith(
+      latest.copyWith(
         transactions: transactions,
         filteredTransactions: filtered,
         query: event.query,
@@ -185,6 +192,10 @@ class CashBloc extends Bloc<CashEvent, CashState> {
         cashierId: event.cashierId,
         dateFrom: event.dateFrom,
         dateTo: event.dateTo,
+        clearDateFrom: event.dateFrom == null,
+        clearDateTo: event.dateTo == null,
+        clearError: true,
+        clearFeedback: true,
       ),
     );
   }
@@ -217,11 +228,13 @@ class CashBloc extends Bloc<CashEvent, CashState> {
 
     try {
       final newTx = await _repository.addTransaction(event.transaction);
-      final updatedList = List<Transaction>.from(current.transactions)
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
+      final updatedList = List<Transaction>.from(latest.transactions)
         ..removeWhere((t) => t.id == newTx.id)
         ..insert(0, newTx);
 
-      List<CashSummary> summaries = current.summaries;
+      List<CashSummary> summaries = latest.summaries;
       String? summaryError;
       try {
         summaries = await _repository.getSummary();
@@ -229,22 +242,25 @@ class CashBloc extends Bloc<CashEvent, CashState> {
         summaryError = 'cash_tx_saved_summary_failed';
       }
 
+      if (state is! CashLoaded) return;
+      final finalState = state as CashLoaded;
       final filtered = _filterTransactions(
         transactions: updatedList,
-        query: current.query,
-        filterType: current.filterType,
-        paymentMethod: current.paymentMethod,
-        registerId: current.registerId,
-        dateFrom: current.dateFrom,
-        dateTo: current.dateTo,
+        query: finalState.query,
+        filterType: finalState.filterType,
+        paymentMethod: finalState.paymentMethod,
+        registerId: finalState.registerId,
+        dateFrom: finalState.dateFrom,
+        dateTo: finalState.dateTo,
       );
 
       emit(
-        current.copyWith(
+        finalState.copyWith(
           transactions: updatedList,
           filteredTransactions: filtered,
           summaries: summaries,
           isSubmitting: false,
+          clearError: summaryError == null,
           errorMessage: summaryError,
           feedback: summaryError != null
               ? LocalizedFeedback(summaryError, isError: true)
@@ -252,12 +268,14 @@ class CashBloc extends Bloc<CashEvent, CashState> {
         ),
       );
     } catch (e) {
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
       final msg = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        latest.copyWith(
           isSubmitting: false,
           errorMessage: msg,
-          feedback: LocalizedFeedback(msg),
+          feedback: LocalizedFeedback(msg, isError: true),
         ),
       );
     }
@@ -279,36 +297,55 @@ class CashBloc extends Bloc<CashEvent, CashState> {
 
     try {
       final updated = await _repository.updateTransaction(event.transaction);
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
       final updatedList = [
-        for (final tx in current.transactions)
+        for (final tx in latest.transactions)
           tx.id == updated.id ? updated : tx,
       ];
 
+      List<CashSummary> summaries = latest.summaries;
+      String? summaryError;
+      try {
+        summaries = await _repository.getSummary();
+      } catch (_) {
+        summaryError = 'cash_tx_saved_summary_failed';
+      }
+
+      if (state is! CashLoaded) return;
+      final finalState = state as CashLoaded;
       final filtered = _filterTransactions(
         transactions: updatedList,
-        query: current.query,
-        filterType: current.filterType,
-        paymentMethod: current.paymentMethod,
-        registerId: current.registerId,
-        dateFrom: current.dateFrom,
-        dateTo: current.dateTo,
+        query: finalState.query,
+        filterType: finalState.filterType,
+        paymentMethod: finalState.paymentMethod,
+        registerId: finalState.registerId,
+        dateFrom: finalState.dateFrom,
+        dateTo: finalState.dateTo,
       );
 
       emit(
-        current.copyWith(
+        finalState.copyWith(
           transactions: updatedList,
           filteredTransactions: filtered,
+          summaries: summaries,
           isSubmitting: false,
-          feedback: const LocalizedFeedback('cash_tx_saved_success'),
+          clearError: summaryError == null,
+          errorMessage: summaryError,
+          feedback: summaryError != null
+              ? LocalizedFeedback(summaryError, isError: true)
+              : const LocalizedFeedback('cash_tx_saved_success'),
         ),
       );
     } catch (e) {
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
       final msg = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        latest.copyWith(
           isSubmitting: false,
           errorMessage: msg,
-          feedback: LocalizedFeedback(msg),
+          feedback: LocalizedFeedback(msg, isError: true),
         ),
       );
     }
@@ -319,15 +356,16 @@ class CashBloc extends Bloc<CashEvent, CashState> {
     Emitter<CashState> emit,
   ) async {
     if (state is! CashLoaded) return;
-    final current = state as CashLoaded;
 
     try {
       await _repository.deleteTransaction(event.id);
-      final updatedList = current.transactions
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
+      final updatedList = latest.transactions
           .where((tx) => tx.id != event.id)
           .toList(growable: false);
 
-      List<CashSummary> summaries = current.summaries;
+      List<CashSummary> summaries = latest.summaries;
       String? summaryError;
       try {
         summaries = await _repository.getSummary();
@@ -335,21 +373,24 @@ class CashBloc extends Bloc<CashEvent, CashState> {
         summaryError = 'cash_tx_deleted_summary_failed';
       }
 
+      if (state is! CashLoaded) return;
+      final finalState = state as CashLoaded;
       final filtered = _filterTransactions(
         transactions: updatedList,
-        query: current.query,
-        filterType: current.filterType,
-        paymentMethod: current.paymentMethod,
-        registerId: current.registerId,
-        dateFrom: current.dateFrom,
-        dateTo: current.dateTo,
+        query: finalState.query,
+        filterType: finalState.filterType,
+        paymentMethod: finalState.paymentMethod,
+        registerId: finalState.registerId,
+        dateFrom: finalState.dateFrom,
+        dateTo: finalState.dateTo,
       );
 
       emit(
-        current.copyWith(
+        finalState.copyWith(
           transactions: updatedList,
           filteredTransactions: filtered,
           summaries: summaries,
+          clearError: summaryError == null,
           errorMessage: summaryError,
           feedback: summaryError == null
               ? null
@@ -357,8 +398,10 @@ class CashBloc extends Bloc<CashEvent, CashState> {
         ),
       );
     } catch (e) {
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
@@ -394,18 +437,23 @@ class CashBloc extends Bloc<CashEvent, CashState> {
         _repository.getShifts(),
       ]);
 
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           activeShift: activeShift,
           summaries: refreshed[0] as List<CashSummary>,
           shifts: refreshed[1] as List<CashShift>,
           isSubmitting: false,
+          clearError: true,
           feedback: const LocalizedFeedback('cash_shift_opened_success'),
         ),
       );
     } catch (e) {
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           isSubmitting: false,
           errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
@@ -450,13 +498,19 @@ class CashBloc extends Bloc<CashEvent, CashState> {
         auditorId: event.auditorId,
       );
 
-      // CASH-06: Автоматический подсчет разницы
-      final double netFlow = current.transactions
-          .where((t) => t.dateTime.isAfter(closedShift.openedAt))
-          .fold(0.0, (sum, t) => sum + (t.isIncome ? t.amount : -t.amount));
-
-      final expectedBalance = targetShift.startingBalance + netFlow;
-      final diff = event.endingBalance - expectedBalance;
+      // Prefer backend difference when returned; otherwise approximate from local txns.
+      final double diff;
+      final double expectedBalance;
+      if (closedShift.difference != null) {
+        diff = closedShift.difference!;
+        expectedBalance = event.endingBalance - diff;
+      } else {
+        final double netFlow = current.transactions
+            .where((t) => t.dateTime.isAfter(closedShift.openedAt))
+            .fold(0.0, (sum, t) => sum + (t.isIncome ? t.amount : -t.amount));
+        expectedBalance = targetShift.startingBalance + netFlow;
+        diff = event.endingBalance - expectedBalance;
+      }
 
       final feedback = diff.abs() < 0.01
           ? const LocalizedFeedback('cash_shift_closed_balanced')
@@ -467,19 +521,33 @@ class CashBloc extends Bloc<CashEvent, CashState> {
         _repository.getShifts(),
       ]);
 
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
+      final updatedShifts = refreshed[1] as List<CashShift>;
+      CashShift? remainingOpenShift;
+      for (final shift in updatedShifts) {
+        if (shift.isOpen && shift.id != targetShift.id) {
+          remainingOpenShift = shift;
+          break;
+        }
+      }
+
       emit(
-        current.copyWith(
-          clearActiveShift: true,
+        latest.copyWith(
+          activeShift: remainingOpenShift,
+          clearActiveShift: remainingOpenShift == null,
           summaries: refreshed[0] as List<CashSummary>,
-          shifts: refreshed[1] as List<CashShift>,
+          shifts: updatedShifts,
           isSubmitting: false,
+          clearError: true,
           feedback: feedback,
-          errorMessage: feedback.translationKey,
         ),
       );
     } catch (e) {
+      if (state is! CashLoaded) return;
+      final latest = state as CashLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           isSubmitting: false,
           errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),

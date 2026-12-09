@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import '../../../core/lifecycle/foreground_ticker.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_number_format.dart';
 import '../../../core/theme/theme_extensions.dart';
@@ -50,7 +51,11 @@ class _Seen {
   }
 }
 
-class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
+class _LoyaltyPosTabState extends State<LoyaltyPosTab>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   final _code = TextEditingController();
   final _amount = TextEditingController();
   final _bill = TextEditingController();
@@ -59,13 +64,14 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
   int? _terminalId;
   var _wholesale = false;
   var _busy = false;
+  var _refreshInFlight = false;
   String? _error;
   LoyaltyPosState? _pos;
   _Seen? _seen;
   var _acked = true;
   String? _commitKey;
   List<LoyaltyBillRow> _bills = const [];
-  Timer? _poll;
+  ForegroundTicker? _poll;
 
   LoyaltyRepository get _repo => context.read<LoyaltyRepository>();
 
@@ -76,17 +82,38 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
     return null;
   }
 
+  void _onCardChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    _card.addListener(_onCardChanged);
     final active = widget.terminals.where((t) => t.isActive);
     _terminalId = (active.isEmpty ? widget.terminals : active).firstOrNull?.id;
     _loadBills();
   }
 
   @override
+  void didUpdateWidget(covariant LoyaltyPosTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_terminalId != null &&
+        !widget.terminals.any((t) => t.id == _terminalId)) {
+      final active = widget.terminals.where((t) => t.isActive);
+      _terminalId =
+          (active.isEmpty ? widget.terminals : active).firstOrNull?.id;
+    } else if (_terminalId == null && widget.terminals.isNotEmpty) {
+      final active = widget.terminals.where((t) => t.isActive);
+      _terminalId =
+          (active.isEmpty ? widget.terminals : active).firstOrNull?.id;
+    }
+  }
+
+  @override
   void dispose() {
-    _poll?.cancel();
+    _poll?.dispose();
+    _card.removeListener(_onCardChanged);
     _code.dispose();
     _amount.dispose();
     _bill.dispose();
@@ -104,10 +131,12 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
   }
 
   void _watch(LoyaltyPreview preview) {
-    _poll?.cancel();
-    if (preview.state != 'pending') return;
-    _poll = Timer.periodic(const Duration(milliseconds: 1500), (_) {
-      _refresh();
+    _poll?.dispose();
+    _poll = null;
+    if (!mounted || preview.state != 'pending') return;
+    _poll = ForegroundTicker(const Duration(milliseconds: 1500), () {
+      if (!mounted) return;
+      unawaited(_refresh());
     });
   }
 
@@ -119,6 +148,7 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
   }
 
   void _accept(LoyaltyPosState next, {required bool pricedNow}) {
+    if (!mounted) return;
     final preview = next.preview;
     final seen = _seen;
     final changed = !pricedNow && seen != null && _differs(preview, seen);
@@ -137,15 +167,20 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
 
   Future<void> _refresh() async {
     final id = _pos?.preview.id;
-    if (id == null || _busy) return;
+    if (id == null || _busy || _refreshInFlight) return;
+    _refreshInFlight = true;
     try {
       final next = await _repo.preview(id);
       if (!mounted || _pos?.preview.id != id) return;
       _accept(next, pricedNow: false);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _refreshInFlight = false;
+    }
   }
 
   Future<void> _guard(Future<void> Function() action) async {
+    if (_busy || !mounted) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -220,7 +255,8 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
         _card.clear();
         _wholesale = false;
       });
-      _poll?.cancel();
+      _poll?.dispose();
+      _poll = null;
       await _loadBills();
     });
   }
@@ -230,7 +266,9 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
     if (id == null) return;
     await _guard(() async {
       await _repo.cancelPreview(id);
-      _poll?.cancel();
+      _poll?.dispose();
+      _poll = null;
+      if (!mounted) return;
       setState(() {
         _pos = null;
         _seen = null;
@@ -240,6 +278,7 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
   }
 
   Future<void> _scan() async {
+    if (_busy) return;
     final code = await LedgerBarcodeScanner.open(context);
     if (code == null || !mounted) return;
     _code.text = code;
@@ -248,6 +287,7 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final language = context.watch<LanguageCubit>();
     final colors = context.colors;
     final text = context.textStyles;
@@ -314,7 +354,10 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
                 onSubmitted: (_) => _identify(),
               ),
             ),
-            IconButton(onPressed: _scan, icon: const Icon(TablerIcons.scan)),
+            IconButton(
+              onPressed: _busy ? null : _scan,
+              icon: const Icon(TablerIcons.scan),
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -619,10 +662,13 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
   }
 
   Future<void> _sms() async {
+    if (_terminalId == null) return;
     final language = context.read<LanguageCubit>();
     final phone = TextEditingController();
     final code = TextEditingController();
     var started = false;
+    var dialogBusy = false;
+    String? dialogError;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -645,36 +691,61 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
                       labelText: language.translate('loyalty_pos_code'),
                     ),
                   ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    language.resolveMessage(dialogError!),
+                    style: TextStyle(color: dialogContext.colors.accentRed),
+                  ),
+                ],
               ],
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
+                onPressed: dialogBusy
+                    ? null
+                    : () => Navigator.pop(dialogContext),
                 child: Text(language.translate('common_cancel')),
               ),
               TextButton(
-                onPressed: () async {
-                  try {
-                    if (!started) {
-                      await _repo.startSms(
-                        terminalId: _terminalId!,
-                        phone: phone.text,
-                      );
-                      setDialog(() => started = true);
-                    } else {
-                      final next = await _repo.confirmSms(
-                        terminalId: _terminalId!,
-                        phone: phone.text,
-                        code: code.text,
-                      );
-                      if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      _accept(next, pricedNow: true);
-                    }
-                  } catch (error) {
-                    if (!mounted) return;
-                    setState(() => _error = error.toString());
-                  }
-                },
+                onPressed: dialogBusy
+                    ? null
+                    : () async {
+                        setDialog(() {
+                          dialogBusy = true;
+                          dialogError = null;
+                        });
+                        try {
+                          if (!started) {
+                            await _repo.startSms(
+                              terminalId: _terminalId!,
+                              phone: phone.text,
+                            );
+                            if (!dialogContext.mounted) return;
+                            setDialog(() {
+                              started = true;
+                              dialogBusy = false;
+                            });
+                          } else {
+                            final next = await _repo.confirmSms(
+                              terminalId: _terminalId!,
+                              phone: phone.text,
+                              code: code.text,
+                            );
+                            if (dialogContext.mounted) {
+                              Navigator.pop(dialogContext);
+                            }
+                            _accept(next, pricedNow: true);
+                          }
+                        } catch (error) {
+                          if (dialogContext.mounted) {
+                            setDialog(() {
+                              dialogBusy = false;
+                              dialogError = error.toString();
+                            });
+                          }
+                        }
+                      },
                 child: Text(
                   language.translate(
                     started ? 'common_save' : 'loyalty_pos_sms',
@@ -686,8 +757,10 @@ class _LoyaltyPosTabState extends State<LoyaltyPosTab> {
         },
       ),
     );
-    phone.dispose();
-    code.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      phone.dispose();
+      code.dispose();
+    });
   }
 
   Future<void> _late() async {

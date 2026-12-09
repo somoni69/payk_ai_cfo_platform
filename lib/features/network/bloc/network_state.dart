@@ -22,6 +22,13 @@ class NetworkLoaded extends NetworkState {
   final bool isSubmitting;
   final bool isSummaryLoading;
 
+  /// Bumped whenever a new [actionMessage] is set, so the UI can show the
+  /// same text twice in a row and never re-shows an old one on rebuilds.
+  final int actionNonce;
+
+  /// Whether the action that produced [actionMessage] failed.
+  final bool actionFailed;
+
   const NetworkLoaded({
     required this.stores,
     required this.summary,
@@ -30,6 +37,8 @@ class NetworkLoaded extends NetworkState {
     this.actionMessage,
     this.isSubmitting = false,
     this.isSummaryLoading = false,
+    this.actionNonce = 0,
+    this.actionFailed = false,
   });
 
   double get totalRevenue => summary.fold(0.0, (sum, row) => sum + row.revenue);
@@ -50,6 +59,7 @@ class NetworkLoaded extends NetworkState {
     String? Function()? actionMessage,
     bool? isSubmitting,
     bool? isSummaryLoading,
+    bool? actionFailed,
   }) {
     return NetworkLoaded(
       stores: stores ?? this.stores,
@@ -61,6 +71,10 @@ class NetworkLoaded extends NetworkState {
           : this.actionMessage,
       isSubmitting: isSubmitting ?? this.isSubmitting,
       isSummaryLoading: isSummaryLoading ?? this.isSummaryLoading,
+      actionNonce: actionMessage != null ? actionNonce + 1 : actionNonce,
+      actionFailed: actionMessage != null
+          ? (actionFailed ?? false)
+          : this.actionFailed,
     );
   }
 
@@ -73,6 +87,8 @@ class NetworkLoaded extends NetworkState {
     actionMessage,
     isSubmitting,
     isSummaryLoading,
+    actionNonce,
+    actionFailed,
   ];
 }
 

@@ -45,7 +45,12 @@ class _PlayroomScreenState extends State<PlayroomScreen>
   late String _day;
   var _orderQuery = '';
   var _ticketQuery = '';
-  DateTime _now = DateTime.now();
+  // Only the ticket timers depend on the clock: a notifier rebuilds the
+  // tab lists every 15 s instead of the whole screen (stats, tabs, header).
+  final ValueNotifier<DateTime> _now = ValueNotifier(DateTime.now());
+  // Guards against a slow, older request (search/date change) overwriting
+  // the result of a newer one.
+  int _requestSeq = 0;
 
   @override
   void initState() {
@@ -53,7 +58,7 @@ class _PlayroomScreenState extends State<PlayroomScreen>
     _day = storeParts().date;
     _tabs = TabController(length: 2, vsync: this);
     _clock = ForegroundTicker(const Duration(seconds: 15), () {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (mounted) _now.value = DateTime.now();
     });
     _load(initial: true);
   }
@@ -62,6 +67,7 @@ class _PlayroomScreenState extends State<PlayroomScreen>
   void dispose() {
     _debounce?.cancel();
     _clock?.dispose();
+    _now.dispose();
     _tabs.dispose();
     _orderSearch.dispose();
     _ticketSearch.dispose();
@@ -72,15 +78,20 @@ class _PlayroomScreenState extends State<PlayroomScreen>
 
   Future<void> _load({bool initial = false}) async {
     if (initial && mounted) setState(() => _loading = true);
+    final seq = ++_requestSeq;
     try {
-      final tariff = await _repo.getTariff();
-      final stats = await _repo.getStats();
-      final orders = await _repo.listOrders(day: _day, query: _orderQuery);
-      final tickets = await _repo.listOrders(
-        active: _ticketQuery.isEmpty,
-        query: _ticketQuery,
-      );
-      if (!mounted) return;
+      final repo = _repo;
+      final results = await Future.wait<Object>([
+        repo.getTariff(),
+        repo.getStats(),
+        repo.listOrders(day: _day, query: _orderQuery),
+        repo.listOrders(active: _ticketQuery.isEmpty, query: _ticketQuery),
+      ]);
+      if (!mounted || seq != _requestSeq) return;
+      final tariff = results[0] as PlayroomTariff;
+      final stats = results[1] as PlayroomStats;
+      final orders = results[2] as List<PlayroomOrder>;
+      final tickets = results[3] as List<PlayroomOrder>;
       setState(() {
         _tariff = tariff;
         _stats = stats;
@@ -90,7 +101,7 @@ class _PlayroomScreenState extends State<PlayroomScreen>
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() {
         _loading = false;
         _error = _errorText(context, error);
@@ -99,36 +110,45 @@ class _PlayroomScreenState extends State<PlayroomScreen>
   }
 
   Future<void> _reloadOrders() async {
+    final seq = ++_requestSeq;
     try {
-      final orders = await _repo.listOrders(day: _day, query: _orderQuery);
-      final stats = await _repo.getStats();
-      if (!mounted) return;
+      final repo = _repo;
+      final results = await Future.wait<Object>([
+        repo.listOrders(day: _day, query: _orderQuery),
+        repo.getStats(),
+      ]);
+      if (!mounted || seq != _requestSeq) return;
+      final orders = results[0] as List<PlayroomOrder>;
+      final stats = results[1] as PlayroomStats;
       setState(() {
         _orders = orders;
         _stats = stats;
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() => _error = _errorText(context, error));
     }
   }
 
   Future<void> _reloadTickets() async {
+    final seq = ++_requestSeq;
     try {
-      final tickets = await _repo.listOrders(
-        active: _ticketQuery.isEmpty,
-        query: _ticketQuery,
-      );
-      final stats = await _repo.getStats();
-      if (!mounted) return;
+      final repo = _repo;
+      final results = await Future.wait<Object>([
+        repo.listOrders(active: _ticketQuery.isEmpty, query: _ticketQuery),
+        repo.getStats(),
+      ]);
+      if (!mounted || seq != _requestSeq) return;
+      final tickets = results[0] as List<PlayroomOrder>;
+      final stats = results[1] as PlayroomStats;
       setState(() {
         _tickets = tickets;
         _stats = stats;
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _requestSeq) return;
       setState(() => _error = _errorText(context, error));
     }
   }
@@ -363,48 +383,58 @@ class _PlayroomScreenState extends State<PlayroomScreen>
                 : TabBarView(
                     controller: _tabs,
                     children: [
-                      _OrdersTab(
-                        orders: _orders,
-                        day: _day,
-                        query: _orderQuery,
-                        search: _orderSearch,
-                        now: _now,
-                        canCancel: canCancel,
-                        onSearch: (value) => _queue(() {
-                          setState(() => _orderQuery = value.trim());
-                          _reloadOrders();
-                        }),
-                        onDay: (day) {
-                          setState(() => _day = day);
-                          _reloadOrders();
-                        },
-                        onRefresh: _reloadOrders,
-                        onTicket: (order) =>
-                            showPlayroomTicketSheet(context, order),
-                        onCancel: _cancel,
+                      ValueListenableBuilder<DateTime>(
+                        valueListenable: _now,
+                        builder: (context, now, _) => _OrdersTab(
+                          orders: _orders,
+                          day: _day,
+                          query: _orderQuery,
+                          search: _orderSearch,
+                          now: now,
+                          canCancel: canCancel,
+                          onSearch: (value) => _queue(() {
+                            setState(() => _orderQuery = value.trim());
+                            _reloadOrders();
+                          }),
+                          onDay: (day) {
+                            setState(() => _day = day);
+                            _reloadOrders();
+                          },
+                          onRefresh: _reloadOrders,
+                          onTicket: (order) =>
+                              showPlayroomTicketSheet(context, order),
+                          onCancel: _cancel,
+                        ),
                       ),
-                      _TicketsTab(
-                        tickets: _tickets,
-                        query: _ticketQuery,
-                        search: _ticketSearch,
-                        now: _now,
-                        canAct: canAct,
-                        onSearch: (value) => _queue(() {
-                          setState(() => _ticketQuery = value.trim());
-                          _reloadTickets();
-                        }),
-                        onScan: () async {
-                          final code = await LedgerBarcodeScanner.open(context);
-                          if (!mounted || code == null || code.isEmpty) return;
-                          _ticketSearch.text = code;
-                          setState(() => _ticketQuery = code);
-                          await _reloadTickets();
-                        },
-                        onRefresh: _reloadTickets,
-                        onTicket: (order) =>
-                            showPlayroomTicketSheet(context, order),
-                        onExtend: _extend,
-                        onClose: _close,
+                      ValueListenableBuilder<DateTime>(
+                        valueListenable: _now,
+                        builder: (context, now, _) => _TicketsTab(
+                          tickets: _tickets,
+                          query: _ticketQuery,
+                          search: _ticketSearch,
+                          now: now,
+                          canAct: canAct,
+                          onSearch: (value) => _queue(() {
+                            setState(() => _ticketQuery = value.trim());
+                            _reloadTickets();
+                          }),
+                          onScan: () async {
+                            final code = await LedgerBarcodeScanner.open(
+                              context,
+                            );
+                            if (!mounted || code == null || code.isEmpty) {
+                              return;
+                            }
+                            _ticketSearch.text = code;
+                            setState(() => _ticketQuery = code);
+                            await _reloadTickets();
+                          },
+                          onRefresh: _reloadTickets,
+                          onTicket: (order) =>
+                              showPlayroomTicketSheet(context, order),
+                          onExtend: _extend,
+                          onClose: _close,
+                        ),
                       ),
                     ],
                   ),
@@ -423,32 +453,43 @@ class _Stats extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 8,
-      crossAxisSpacing: 8,
-      childAspectRatio: 2.1,
+    // Rows instead of a fixed-aspect grid: cells grow with large text
+    // instead of overflowing.
+    final cells = <Widget>[
+      _Stat(language.translate('playroom_stats_orders'), '${stats.orders}'),
+      _Stat(language.translate('playroom_stats_people'), '${stats.people}'),
+      _Stat(
+        language.translate('playroom_stats_revenue'),
+        formatSomoni(stats.revenue),
+        accent: true,
+      ),
+      _Stat(
+        language.translate('playroom_stats_active'),
+        '${stats.active}',
+        hint: stats.expired > 0
+            ? language.translate(
+                'playroom_stats_expired',
+                params: {'n': '${stats.expired}'},
+              )
+            : null,
+        warn: stats.expired > 0,
+      ),
+    ];
+    Widget row(Widget a, Widget b) => IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: a),
+          const SizedBox(width: 8),
+          Expanded(child: b),
+        ],
+      ),
+    );
+    return Column(
       children: [
-        _Stat(language.translate('playroom_stats_orders'), '${stats.orders}'),
-        _Stat(language.translate('playroom_stats_people'), '${stats.people}'),
-        _Stat(
-          language.translate('playroom_stats_revenue'),
-          formatSomoni(stats.revenue),
-          accent: true,
-        ),
-        _Stat(
-          language.translate('playroom_stats_active'),
-          '${stats.active}',
-          hint: stats.expired > 0
-              ? language.translate(
-                  'playroom_stats_expired',
-                  params: {'n': '${stats.expired}'},
-                )
-              : null,
-          warn: stats.expired > 0,
-        ),
+        row(cells[0], cells[1]),
+        const SizedBox(height: 8),
+        row(cells[2], cells[3]),
       ],
     );
   }
@@ -572,7 +613,7 @@ class _OrdersTab extends StatelessWidget {
                     firstDate: DateTime(2024),
                     lastDate: DateTime(2100),
                   );
-                  if (picked == null) return;
+                  if (picked == null || !context.mounted) return;
                   final month = picked.month.toString().padLeft(2, '0');
                   final date = picked.day.toString().padLeft(2, '0');
                   onDay('${picked.year}-$month-$date');
@@ -934,7 +975,10 @@ class _TicketTile extends StatelessWidget {
             .clamp(0.0, 1.0);
     final unitsH = language.translate('playroom_unit_h');
     final unitsM = language.translate('playroom_unit_min');
-    final leftMinutes = (left.abs() / 60).ceil();
+    // Never "overdue 0 min": the first overdue second already counts as 1.
+    final leftMinutes = expired
+        ? ((-left) / 60).ceil().clamp(1, 999999)
+        : (left / 60).ceil();
     final String line;
     if (!running) {
       line = order.status == PlayroomStatus.closed

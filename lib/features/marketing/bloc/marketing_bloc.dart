@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/observability/app_error_reporter.dart';
 
 import '../../../core/network/user_facing_error.dart';
 import '../domain/marketing_ai_models.dart';
@@ -12,27 +15,70 @@ import 'marketing_state.dart';
 
 class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
   MarketingBloc(this._repository) : super(const MarketingState()) {
+    // Mutations queue (no double submit races); loads restart.
     on<LoadMarketingData>(_onLoadMarketingData);
-    on<CreateCampaignRequested>(_onCreateCampaignRequested);
-    on<CreatePostRequested>(_onCreatePostRequested);
-    on<PublishPostRequested>(_onPublishPostRequested);
-    on<DeleteCampaignRequested>(_onDeleteCampaignRequested);
-    on<DeletePostRequested>(_onDeletePostRequested);
+    on<CreateCampaignRequested>(
+      _onCreateCampaignRequested,
+      transformer: sequential(),
+    );
+    on<CreatePostRequested>(_onCreatePostRequested, transformer: sequential());
+    on<PublishPostRequested>(
+      _onPublishPostRequested,
+      transformer: sequential(),
+    );
+    on<DeleteCampaignRequested>(
+      _onDeleteCampaignRequested,
+      transformer: sequential(),
+    );
+    on<DeletePostRequested>(_onDeletePostRequested, transformer: sequential());
     on<GenerateIdeasRequested>(_onGenerateIdeasRequested);
     on<GenerateTextRequested>(_onGenerateTextRequested);
     on<GenerateImageRequested>(_onGenerateImageRequested);
     on<GenerateVideoRequested>(_onGenerateVideoRequested);
-    on<UpdateBrandGuideRequested>(_onUpdateBrandGuideRequested);
-    on<LoadAiStudioDataRequested>(_onLoadAiStudioDataRequested);
-    on<GenerateAiStudioIdeasRequested>(_onGenerateAiStudioIdeasRequested);
-    on<CreateAiStudioCampaignRequested>(_onCreateAiStudioCampaignRequested);
-    on<GenerateAiStudioConceptsRequested>(_onGenerateAiStudioConceptsRequested);
-    on<ReviseAiStudioConceptRequested>(_onReviseAiStudioConceptRequested);
-    on<ApproveAiStudioConceptRequested>(_onApproveAiStudioConceptRequested);
-    on<GenerateAiStudioScriptRequested>(_onGenerateAiStudioScriptRequested);
-    on<GenerateAiStudioMediaRequested>(_onGenerateAiStudioMediaRequested);
-    on<RejectAiStudioMediaRequested>(_onRejectAiStudioMediaRequested);
-    on<LoadAiStudioReportRequested>(_onLoadAiStudioReportRequested);
+    on<UpdateBrandGuideRequested>(
+      _onUpdateBrandGuideRequested,
+      transformer: sequential(),
+    );
+    on<LoadAiStudioDataRequested>(
+      _onLoadAiStudioDataRequested,
+      transformer: restartable(),
+    );
+    on<GenerateAiStudioIdeasRequested>(
+      _onGenerateAiStudioIdeasRequested,
+      transformer: restartable(),
+    );
+    on<CreateAiStudioCampaignRequested>(
+      _onCreateAiStudioCampaignRequested,
+      transformer: sequential(),
+    );
+    on<GenerateAiStudioConceptsRequested>(
+      _onGenerateAiStudioConceptsRequested,
+      transformer: sequential(),
+    );
+    on<ReviseAiStudioConceptRequested>(
+      _onReviseAiStudioConceptRequested,
+      transformer: sequential(),
+    );
+    on<ApproveAiStudioConceptRequested>(
+      _onApproveAiStudioConceptRequested,
+      transformer: sequential(),
+    );
+    on<GenerateAiStudioScriptRequested>(
+      _onGenerateAiStudioScriptRequested,
+      transformer: sequential(),
+    );
+    on<GenerateAiStudioMediaRequested>(
+      _onGenerateAiStudioMediaRequested,
+      transformer: sequential(),
+    );
+    on<RejectAiStudioMediaRequested>(
+      _onRejectAiStudioMediaRequested,
+      transformer: sequential(),
+    );
+    on<LoadAiStudioReportRequested>(
+      _onLoadAiStudioReportRequested,
+      transformer: restartable(),
+    );
     on<RefreshPublicationStatsRequested>(_onRefreshPublicationStatsRequested);
   }
 
@@ -63,6 +109,8 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
       ),
     );
 
+    // Concurrent loads (e.g. a pull-to-refresh during the first load) share
+    // the in-flight request instead of doubling the network reads.
     var request = _dataRequest;
     if (request == null) {
       request = Future.wait<Object>([
@@ -249,7 +297,7 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
   ) async {
     emit(state.copyWith(isGenerating: true, clearError: true));
     try {
-      final ideas = await _repository.generateAiIdeas(event.prompt);
+      final ideas = await _trackAi(_repository.generateAiIdeas(event.prompt));
       if (emit.isDone) return;
       emit(state.copyWith(isGenerating: false, generatedIdeas: ideas));
     } catch (error) {
@@ -272,7 +320,9 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
   ) async {
     emit(state.copyWith(isGenerating: true, clearError: true));
     try {
-      final generatedText = await _repository.generateAiText(event.prompt);
+      final generatedText = await _trackAi(
+        _repository.generateAiText(event.prompt),
+      );
       if (emit.isDone) return;
       emit(state.copyWith(isGenerating: false, generatedText: generatedText));
     } catch (error) {
@@ -295,7 +345,9 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
   ) async {
     emit(state.copyWith(isGenerating: true, clearError: true));
     try {
-      final generatedImage = await _repository.generateAiImage(event.prompt);
+      final generatedImage = await _trackAi(
+        _repository.generateAiImage(event.prompt),
+      );
       if (emit.isDone) return;
       emit(state.copyWith(isGenerating: false, generatedImage: generatedImage));
     } catch (error) {
@@ -318,7 +370,9 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
   ) async {
     emit(state.copyWith(isGenerating: true, clearError: true));
     try {
-      final generatedVideo = await _repository.generateAiVideo(event.prompt);
+      final generatedVideo = await _trackAi(
+        _repository.generateAiVideo(event.prompt),
+      );
       if (emit.isDone) return;
       emit(state.copyWith(isGenerating: false, generatedVideo: generatedVideo));
     } catch (error) {
@@ -362,23 +416,34 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     LoadAiStudioDataRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
-      final ideasFuture = _repository.getAiIdeas(lang: event.lang);
-      final quotaFuture = _repository.getVideoQuota();
-      final statsFuture = _repository.getPublicationStats();
-      final results = await Future.wait<Object>([
-        ideasFuture,
-        quotaFuture,
-        statsFuture,
-      ]);
+      // Quota and stats are secondary: their failure is reported and the
+      // previous values stay, instead of a fake quota or an empty report.
+      final quotaFuture = _optional(
+        _repository.getVideoQuota(),
+        'marketing_quota',
+      );
+      final statsFuture = _optional(
+        _repository.getPublicationStats(),
+        'marketing_publication_stats',
+      );
+      final ideas = await _repository.getAiIdeas(lang: event.lang);
+      final quota = await quotaFuture;
+      final stats = await statsFuture;
       if (emit.isDone) return;
       emit(
         state.copyWith(
           isStudioLoading: false,
-          aiIdeas: results[0] as List<MarketingIdea>,
-          videoQuota: results[1] as MarketingVideoQuota,
-          publicationStats: results[2] as List<MarketingPublicationStats>,
+          aiIdeas: ideas,
+          videoQuota: quota,
+          publicationStats: stats,
         ),
       );
     } catch (e) {
@@ -399,7 +464,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     GenerateAiStudioIdeasRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       final ideas = await _repository.getAiIdeas(lang: event.lang);
       if (emit.isDone) return;
@@ -419,7 +490,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     CreateAiStudioCampaignRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       final campaign = await _repository.createAiCampaign(
         name: event.name,
@@ -455,7 +532,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     GenerateAiStudioConceptsRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       final concepts = await _repository.generateAiConcepts(event.campaignId);
       if (emit.isDone) return;
@@ -500,7 +583,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     ReviseAiStudioConceptRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       final revised = await _repository.reviseAiConcept(
         campaignId: event.campaignId,
@@ -552,7 +641,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     ApproveAiStudioConceptRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       final approved = await _repository.approveAiConcept(event.conceptId);
       if (emit.isDone) return;
@@ -600,7 +695,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     GenerateAiStudioScriptRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       final script = await _repository.generateAiScript(event.conceptId);
       if (emit.isDone) return;
@@ -630,7 +731,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     GenerateAiStudioMediaRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       final media = await _repository.generateAiMedia(
         mediaId: event.mediaId,
@@ -662,7 +769,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     RejectAiStudioMediaRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       await _repository.rejectAiMedia(
         mediaId: event.mediaId,
@@ -712,7 +825,13 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     LoadAiStudioReportRequested event,
     Emitter<MarketingState> emit,
   ) async {
-    emit(state.copyWith(isStudioLoading: true, clearError: true));
+    emit(
+      state.copyWith(
+        isStudioLoading: true,
+        clearError: true,
+        clearStudioSuccess: true,
+      ),
+    );
     try {
       final stats = await _repository.getPublicationStats();
       if (emit.isDone) return;
@@ -783,13 +902,39 @@ class MarketingBloc extends Bloc<MarketingEvent, MarketingState> {
     }
   }
 
+  Future<T?> _optional<T>(Future<T> request, String context) async {
+    try {
+      return await request;
+    } catch (e, st) {
+      if (!_isCancelled(e)) {
+        AppErrorReporter.reportOptional(e, st, context: context);
+      }
+      return null;
+    }
+  }
+
+  /// AI generation requests this bloc started and that are still running.
+  int _pendingAiRequests = 0;
+
+  Future<T> _trackAi<T>(Future<T> request) async {
+    _pendingAiRequests++;
+    try {
+      return await request;
+    } finally {
+      _pendingAiRequests--;
+    }
+  }
+
   bool _isCancelled(Object error) =>
       error is DioException && CancelToken.isCancel(error);
 
   @override
   Future<void> close() {
     final repository = _repository;
-    if (repository is CancellableMarketingRepository) {
+    // The repository is app-wide: only cancel when *this* bloc still has AI
+    // requests in flight, otherwise a newer screen's requests would die.
+    if (_pendingAiRequests > 0 &&
+        repository is CancellableMarketingRepository) {
       (repository as CancellableMarketingRepository).cancelPendingRequests();
     }
     return super.close();

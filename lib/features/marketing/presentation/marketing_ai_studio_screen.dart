@@ -31,6 +31,7 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       final bloc = context.read<MarketingBloc>();
       final lang = context.read<LanguageCubit>().state.languageCode;
       bloc.add(LoadAiStudioDataRequested(lang: lang));
@@ -96,6 +97,13 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
         ),
       ),
       body: BlocConsumer<MarketingBloc, MarketingState>(
+        // Only a newly set message shows a SnackBar; otherwise every rebuild
+        // (tab switch, loading flag) replays the last one.
+        listenWhen: (previous, current) =>
+            (current.errorMessage != null &&
+                current.errorMessage != previous.errorMessage) ||
+            (current.studioSuccessMessage != null &&
+                current.studioSuccessMessage != previous.studioSuccessMessage),
         listener: (context, state) {
           if (state.errorMessage != null) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -202,9 +210,15 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
     return RefreshIndicator(
       onRefresh: () async {
         final lang = locale.state.languageCode;
-        context.read<MarketingBloc>().add(
-          LoadAiStudioDataRequested(lang: lang, forceRefresh: true),
-        );
+        final bloc = context.read<MarketingBloc>();
+        bloc.add(LoadAiStudioDataRequested(lang: lang, forceRefresh: true));
+        try {
+          await bloc.stream
+              .firstWhere((s) => !s.isStudioLoading)
+              .timeout(const Duration(seconds: 15));
+        } catch (_) {
+          // Timeout / closed bloc: stop the indicator.
+        }
       },
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -1000,6 +1014,8 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
 
   // --- MODALS & DIALOGS ---
   void _openCreateCampaignFromIdea(BuildContext context, MarketingIdea idea) {
+    // Sheets open on the root navigator, above MarketingBloc's provider.
+    final marketingBloc = context.read<MarketingBloc>();
     final nameCtrl = TextEditingController(text: idea.title);
     final notesCtrl = TextEditingController(text: idea.reason);
     final daysCtrl = TextEditingController(text: '7');
@@ -1009,7 +1025,7 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
       context: context,
       disposables: [nameCtrl, notesCtrl, daysCtrl],
       title: locale.translate('marketing_create_campaign_title'),
-      builder: (context, setSheetState) => Column(
+      builder: (sheetContext, setSheetState) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1049,8 +1065,8 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
             width: double.infinity,
             child: ElevatedButton(
               onPressed: () {
-                Navigator.of(context).pop();
-                context.read<MarketingBloc>().add(
+                Navigator.of(sheetContext).pop();
+                marketingBloc.add(
                   CreateAiStudioCampaignRequested(
                     name: nameCtrl.text.trim(),
                     goalDays: int.tryParse(daysCtrl.text.trim()) ?? 7,
@@ -1073,6 +1089,8 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
     MarketingConcept concept,
   ) {
     final noteCtrl = TextEditingController();
+    // Sheets open on the root navigator, above MarketingBloc's provider.
+    final marketingBloc = context.read<MarketingBloc>();
     final colors = context.colors;
     final textStyles = context.textStyles;
     final locale = context.read<LanguageCubit>();
@@ -1081,7 +1099,7 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
       context: context,
       disposables: [noteCtrl],
       title: locale.translate('marketing_concept_revise_title'),
-      builder: (context, setSheetState) => Column(
+      builder: (sheetContext, setSheetState) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1109,8 +1127,8 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
             child: ElevatedButton(
               onPressed: () {
                 if (noteCtrl.text.trim().isEmpty) return;
-                Navigator.of(context).pop();
-                context.read<MarketingBloc>().add(
+                Navigator.of(sheetContext).pop();
+                marketingBloc.add(
                   ReviseAiStudioConceptRequested(
                     campaignId: campaignId,
                     baseIds: [concept.id],
@@ -1168,6 +1186,8 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
   }
 
   void _openRejectModal(BuildContext context, String mediaId) {
+    // Sheets open on the root navigator, above MarketingBloc's provider.
+    final marketingBloc = context.read<MarketingBloc>();
     final reasonCtrl = TextEditingController();
     final colors = context.colors;
     final textStyles = context.textStyles;
@@ -1177,7 +1197,7 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
       context: context,
       disposables: [reasonCtrl],
       title: locale.translate('marketing_reject_modal_title'),
-      builder: (context, setSheetState) => Column(
+      builder: (sheetContext, setSheetState) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1202,8 +1222,8 @@ class _MarketingAiStudioScreenState extends State<MarketingAiStudioScreen>
             child: ElevatedButton(
               onPressed: () {
                 if (reasonCtrl.text.trim().isEmpty) return;
-                Navigator.of(context).pop();
-                context.read<MarketingBloc>().add(
+                Navigator.of(sheetContext).pop();
+                marketingBloc.add(
                   RejectAiStudioMediaRequested(
                     mediaId: mediaId,
                     reason: reasonCtrl.text.trim(),

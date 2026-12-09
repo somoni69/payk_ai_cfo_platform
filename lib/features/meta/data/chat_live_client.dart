@@ -70,6 +70,7 @@ class ChatLiveClient {
   ChatLiveClient({
     required this.url,
     required Future<String?> Function() token,
+    this._onRefreshToken,
     ChatSocketConnector? connector,
     ChatTimerFactory? timer,
   }) : _tokenSource = token,
@@ -83,6 +84,7 @@ class ChatLiveClient {
 
   final Uri url;
   final Future<String?> Function() _tokenSource;
+  final Future<bool> Function()? _onRefreshToken;
   final ChatSocketConnector _connector;
   final ChatTimerFactory _timer;
 
@@ -210,7 +212,24 @@ class ChatLiveClient {
       return;
     }
     _setStatus(ChatLiveStatus.offline);
+    if (code == 4401 && _onRefreshToken != null) {
+      unawaited(_refreshAndReconnect(generation));
+      return;
+    }
     _schedule(generation);
+  }
+
+  Future<void> _refreshAndReconnect(int generation) async {
+    try {
+      final refreshed = await _onRefreshToken!();
+      if (!_alive(generation)) return;
+      if (refreshed) {
+        _attempt = 0;
+        unawaited(_connect(generation));
+        return;
+      }
+    } catch (_) {}
+    if (_alive(generation)) _schedule(generation);
   }
 
   void _schedule(int generation) {
@@ -304,9 +323,11 @@ Future<ChatSocketChannel> connectPinnedWebSocket(Uri uri) async {
         )) {
       throw const HandshakeException('Certificate pin mismatch');
     }
-    final socket = await response.detachSocket();
+    final socket = await response.detachSocket().timeout(
+      const Duration(seconds: 10),
+    );
     final ws = WebSocket.fromUpgradedSocket(socket, serverSide: false);
-    return _IoChatSocket(ws, client);
+    return _IoChatSocket(ws, socket, client);
   } catch (_) {
     client.close(force: true);
     rethrow;
@@ -314,9 +335,10 @@ Future<ChatSocketChannel> connectPinnedWebSocket(Uri uri) async {
 }
 
 class _IoChatSocket implements ChatSocketChannel {
-  _IoChatSocket(this._ws, this._client);
+  _IoChatSocket(this._ws, this._socket, this._client);
 
   final WebSocket _ws;
+  final Socket _socket;
   final HttpClient _client;
 
   @override
@@ -337,6 +359,7 @@ class _IoChatSocket implements ChatSocketChannel {
     } catch (_) {
       // A dead network never answers the close frame.
     } finally {
+      _socket.destroy();
       _client.close(force: true);
     }
   }

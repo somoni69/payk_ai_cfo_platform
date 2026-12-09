@@ -1,9 +1,41 @@
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/user_facing_error.dart';
 import '../domain/crm_models.dart';
 import '../domain/crm_repository.dart';
 import 'crm_event.dart';
 import 'crm_state.dart';
+
+/// Server collections a mutation can affect. Mutations refresh only what
+/// they touch instead of re-fetching all nine CRM endpoints.
+enum _CrmPart {
+  clients,
+  deals,
+  stats,
+  loyaltySummary,
+  reactivation,
+  churn,
+  birthdays,
+  pickClients,
+  loyaltyTxns,
+}
+
+const _allCrmParts = {..._CrmPart.values};
+const _clientParts = {
+  _CrmPart.clients,
+  _CrmPart.stats,
+  _CrmPart.pickClients,
+  _CrmPart.birthdays,
+  _CrmPart.reactivation,
+  _CrmPart.churn,
+};
+const _dealParts = {_CrmPart.deals, _CrmPart.stats};
+const _loyaltyParts = {
+  _CrmPart.clients,
+  _CrmPart.pickClients,
+  _CrmPart.loyaltySummary,
+  _CrmPart.loyaltyTxns,
+};
 
 class CrmBloc extends Bloc<CrmEvent, CrmState> {
   final CrmRepository _repository;
@@ -15,24 +47,41 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
 
   CrmBloc(this._repository) : super(CrmLoading()) {
     on<LoadCrmData>(_onLoadCrmData);
-    on<ClientFiltersChanged>(_onClientFiltersChanged);
-    on<CreateClientRequested>(_onCreateClient);
-    on<UpdateClientRequested>(_onUpdateClient);
-    on<DeleteClientRequested>(_onDeleteClient);
-    on<RegisterPurchaseRequested>(_onRegisterPurchase);
-    on<CreateDealRequested>(_onCreateDeal);
-    on<UpdateDealRequested>(_onUpdateDeal);
-    on<DeleteDealRequested>(_onDeleteDeal);
-    on<AddLoyaltyPointsRequested>(_onAddLoyalty);
-    on<SendReactivationRequested>(_onSendReactivation);
-    on<AnalyzeChurnRequested>(_onAnalyzeChurn);
-    on<LoadClientDetailRequested>(_onLoadClientDetail);
+    // Search/filter style events: only the latest matters.
+    on<ClientFiltersChanged>(
+      _onClientFiltersChanged,
+      transformer: restartable(),
+    );
+    on<AnalyzeChurnRequested>(_onAnalyzeChurn, transformer: restartable());
+    on<LoadClientDetailRequested>(
+      _onLoadClientDetail,
+      transformer: restartable(),
+    );
+    on<LoyaltyHistoryFilterChanged>(
+      _onLoyaltyHistoryFilter,
+      transformer: restartable(),
+    );
+    // Mutations queue so quick double taps cannot race each other.
+    on<CreateClientRequested>(_onCreateClient, transformer: sequential());
+    on<UpdateClientRequested>(_onUpdateClient, transformer: sequential());
+    on<DeleteClientRequested>(_onDeleteClient, transformer: sequential());
+    on<RegisterPurchaseRequested>(
+      _onRegisterPurchase,
+      transformer: sequential(),
+    );
+    on<CreateDealRequested>(_onCreateDeal, transformer: sequential());
+    on<UpdateDealRequested>(_onUpdateDeal, transformer: sequential());
+    on<DeleteDealRequested>(_onDeleteDeal, transformer: sequential());
+    on<AddLoyaltyPointsRequested>(_onAddLoyalty, transformer: sequential());
+    on<SendReactivationRequested>(
+      _onSendReactivation,
+      transformer: sequential(),
+    );
     on<ClearClientDetail>(_onClearClientDetail);
     on<ClearCrmFeedback>(_onClearFeedback);
-    on<LoyaltyHistoryFilterChanged>(_onLoyaltyHistoryFilter);
-    on<MoveDealStageRequested>(_onMoveDealStage);
-    on<SetDealStageRequested>(_onSetDealStage);
-    on<LoadMoreLoyaltyTxns>(_onLoadMoreLoyalty);
+    on<MoveDealStageRequested>(_onMoveDealStage, transformer: sequential());
+    on<SetDealStageRequested>(_onSetDealStage, transformer: sequential());
+    on<LoadMoreLoyaltyTxns>(_onLoadMoreLoyalty, transformer: sequential());
   }
 
   static const _loyaltyPageSize = 30;
@@ -156,8 +205,9 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         filters: _filters,
         forceRefresh: true,
       );
+      if (emit.isDone) return;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           clients: page.items,
           clientsTotal: page.total,
           clientsPage: page.page,
@@ -167,9 +217,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           isRefreshing: false,
           errorMessage: key.startsWith('error_') ? key : 'crm_error_refresh',
           clientFilters: _filters,
@@ -178,51 +229,85 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
     }
   }
 
+  /// The freshest loaded state; [snapshot] when the state changed type while
+  /// a request was in flight.
+  CrmLoaded _latest(CrmLoaded snapshot) {
+    final current = state;
+    return current is CrmLoaded ? current : snapshot;
+  }
+
   Future<void> _reloadCore(
     Emitter<CrmState> emit,
     CrmLoaded current, {
+    Set<_CrmPart> parts = _allCrmParts,
     String? successMessage,
     CrmClient? detailClient,
     bool clearDetail = false,
   }) async {
     try {
-      final results = await Future.wait<Object>([
-        _repository.getClients(filters: _filters, forceRefresh: true),
-        _repository.getDeals(forceRefresh: true),
-        _repository.getCrmStats(forceRefresh: true),
-        _repository.getLoyaltySummary(forceRefresh: true),
-        _repository.getReactivation(forceRefresh: true),
-        _repository.getChurn(forceRefresh: true),
-        _repository.getBirthdays(forceRefresh: true),
-        _repository.getClients(filters: _pickFilters, forceRefresh: true),
-        _repository.getLoyaltyTxns(
-          clientId: _loyaltyFilterClientId,
-          page: 1,
-          size: _loyaltyPageSize,
-        ),
-      ]);
-      final page = results[0] as ClientsPage;
-      final pickPage = results[7] as ClientsPage;
-      final loyaltyPage = results[8] as LoyaltyTxnsPage;
+      final futures = <_CrmPart, Future<Object>>{
+        if (parts.contains(_CrmPart.clients))
+          _CrmPart.clients: _repository.getClients(
+            filters: _filters,
+            forceRefresh: true,
+          ),
+        if (parts.contains(_CrmPart.deals))
+          _CrmPart.deals: _repository.getDeals(forceRefresh: true),
+        if (parts.contains(_CrmPart.stats))
+          _CrmPart.stats: _repository.getCrmStats(forceRefresh: true),
+        if (parts.contains(_CrmPart.loyaltySummary))
+          _CrmPart.loyaltySummary: _repository.getLoyaltySummary(
+            forceRefresh: true,
+          ),
+        if (parts.contains(_CrmPart.reactivation))
+          _CrmPart.reactivation: _repository.getReactivation(
+            forceRefresh: true,
+          ),
+        if (parts.contains(_CrmPart.churn))
+          _CrmPart.churn: _repository.getChurn(forceRefresh: true),
+        if (parts.contains(_CrmPart.birthdays))
+          _CrmPart.birthdays: _repository.getBirthdays(forceRefresh: true),
+        if (parts.contains(_CrmPart.pickClients))
+          _CrmPart.pickClients: _repository.getClients(
+            filters: _pickFilters,
+            forceRefresh: true,
+          ),
+        if (parts.contains(_CrmPart.loyaltyTxns))
+          _CrmPart.loyaltyTxns: _repository.getLoyaltyTxns(
+            clientId: _loyaltyFilterClientId,
+            page: 1,
+            size: _loyaltyPageSize,
+          ),
+      };
+      final keys = futures.keys.toList();
+      final values = await Future.wait<Object>(futures.values);
+      if (emit.isDone) return;
+      final r = <_CrmPart, Object>{
+        for (var i = 0; i < keys.length; i++) keys[i]: values[i],
+      };
+      final page = r[_CrmPart.clients] as ClientsPage?;
+      final pickPage = r[_CrmPart.pickClients] as ClientsPage?;
+      final loyaltyPage = r[_CrmPart.loyaltyTxns] as LoyaltyTxnsPage?;
       emit(
-        current.copyWith(
-          clients: page.items,
-          clientsTotal: page.total,
-          clientsPage: page.page,
-          clientsSize: page.size,
+        _latest(current).copyWith(
+          clients: page?.items,
+          clientsTotal: page?.total,
+          clientsPage: page?.page,
+          clientsSize: page?.size,
           clientFilters: _filters,
-          deals: results[1] as List<CrmDeal>,
-          stats: results[2] as CrmStatsData,
-          loyaltySummary: results[3] as List<LoyaltySummaryRow>,
-          reactivation: results[4] as List<CrmClient>,
-          churn: results[5] as List<CrmClient>,
-          birthdays: results[6] as List<BirthdayRow>,
-          pickClients: pickPage.items,
-          loyaltyTxns: loyaltyPage.items,
+          deals: r[_CrmPart.deals] as List<CrmDeal>?,
+          stats: r[_CrmPart.stats] as CrmStatsData?,
+          loyaltySummary:
+              r[_CrmPart.loyaltySummary] as List<LoyaltySummaryRow>?,
+          reactivation: r[_CrmPart.reactivation] as List<CrmClient>?,
+          churn: r[_CrmPart.churn] as List<CrmClient>?,
+          birthdays: r[_CrmPart.birthdays] as List<BirthdayRow>?,
+          pickClients: pickPage?.items,
+          loyaltyTxns: loyaltyPage?.items,
           loyaltyFilterClientId: _loyaltyFilterClientId,
-          loyaltyTxnPage: loyaltyPage.page,
-          loyaltyTxnTotal: loyaltyPage.total,
-          loyaltyTxnsLoadingMore: false,
+          loyaltyTxnPage: loyaltyPage?.page,
+          loyaltyTxnTotal: loyaltyPage?.total,
+          loyaltyTxnsLoadingMore: loyaltyPage == null ? null : false,
           detailClient: detailClient,
           clearDetail: clearDetail,
           isRefreshing: false,
@@ -232,9 +317,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           isRefreshing: false,
           errorMessage: key.startsWith('error_') ? key : 'crm_error_refresh',
         ),
@@ -253,12 +339,14 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
       await _reloadCore(
         emit,
         current,
+        parts: _clientParts,
         successMessage: 'crm_success_client_created',
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );
@@ -284,15 +372,17 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
       await _reloadCore(
         emit,
         current,
+        parts: _clientParts,
         successMessage: 'crm_success_client_updated',
         detailClient: current.detailClient?.id == updated.id
             ? updated
             : current.detailClient,
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );
@@ -314,9 +404,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         clearDetail: current.detailClient?.id == event.id,
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );
@@ -338,6 +429,7 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
       await _reloadCore(
         emit,
         current,
+        parts: {..._clientParts, ..._loyaltyParts},
         successMessage: 'crm_success_purchase',
         detailClient: current.detailClient?.id == updated.id
             ? updated
@@ -348,9 +440,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         add(LoadClientDetailRequested(event.clientId));
       }
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );
@@ -374,12 +467,14 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
       await _reloadCore(
         emit,
         current,
+        parts: _dealParts,
         successMessage: 'crm_success_deal_created',
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );
@@ -403,12 +498,14 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
       await _reloadCore(
         emit,
         current,
+        parts: _dealParts,
         successMessage: 'crm_success_deal_updated',
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );
@@ -426,12 +523,14 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
       await _reloadCore(
         emit,
         current,
+        parts: _dealParts,
         successMessage: 'crm_success_deal_deleted',
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );
@@ -450,14 +549,20 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         points: event.points,
         reason: event.reason,
       );
-      await _reloadCore(emit, current, successMessage: 'crm_success_bonus');
+      await _reloadCore(
+        emit,
+        current,
+        parts: _loyaltyParts,
+        successMessage: 'crm_success_bonus',
+      );
       if (current.detailClient?.id == event.clientId) {
         add(LoadClientDetailRequested(event.clientId));
       }
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );
@@ -472,8 +577,9 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
     final current = state as CrmLoaded;
     try {
       final ok = await _repository.sendReactivation(event.clientId, event.text);
+      if (emit.isDone) return;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           successMessage: ok ? 'crm_success_sms_sent' : 'crm_error_sms',
           errorMessage: ok ? null : 'crm_error_sms',
           clearError: ok,
@@ -481,9 +587,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_sms',
         ),
       );
@@ -512,9 +619,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           churnAnalyzing: false,
           errorMessage: key.startsWith('error_') ? key : 'crm_error_ai',
         ),
@@ -536,8 +644,9 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         _repository.getLoyaltyTxns(clientId: event.clientId, size: 50),
       ]);
       final loyalty = results[2] as LoyaltyTxnsPage;
+      if (emit.isDone) return;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           detailClient: results[0] as CrmClient,
           detailDeals: results[1] as List<CrmDeal>,
           detailLoyalty: loyalty.items,
@@ -545,9 +654,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           detailLoading: false,
           errorMessage: key.startsWith('error_') ? key : 'crm_error_load',
         ),
@@ -587,8 +697,9 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         page: 1,
         size: _loyaltyPageSize,
       );
+      if (emit.isDone) return;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           loyaltyTxns: page.items,
           loyaltyTxnsLoading: false,
           loyaltyTxnPage: page.page,
@@ -598,9 +709,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           loyaltyTxnsLoading: false,
           errorMessage: key.startsWith('error_') ? key : 'crm_error_load',
           loyaltyFilterClientId: _loyaltyFilterClientId,
@@ -628,8 +740,9 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         page: nextPage,
         size: _loyaltyPageSize,
       );
+      if (emit.isDone) return;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           loyaltyTxns: [...current.loyaltyTxns, ...page.items],
           loyaltyTxnPage: page.page,
           loyaltyTxnTotal: page.total,
@@ -637,9 +750,10 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           loyaltyTxnsLoadingMore: false,
           errorMessage: key.startsWith('error_') ? key : 'crm_error_load',
         ),
@@ -659,12 +773,14 @@ class CrmBloc extends Bloc<CrmEvent, CrmState> {
       await _reloadCore(
         emit,
         current,
+        parts: _dealParts,
         successMessage: 'crm_success_deal_updated',
       );
     } catch (e) {
+      if (emit.isDone) return;
       final key = userFacingError(e, fallback: ErrorKeys.saveFailed);
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           errorMessage: key.startsWith('error_') ? key : 'crm_error_save',
         ),
       );

@@ -19,6 +19,8 @@ import '../../../features/cash/domain/transaction_model.dart';
 import '../../../features/hr/domain/hr_models.dart';
 import '../../../features/hr/domain/hr_repository.dart';
 import '../../../features/audit/presentation/entity_history_sheet.dart';
+import '../../../core/network/user_facing_error.dart';
+import '../../../presentation/widgets/confirm_dialog.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
 import '../../../presentation/widgets/expansible_widget.dart';
 import '../../../presentation/widgets/ledger_fab.dart';
@@ -45,6 +47,89 @@ void _openFinOpsSection(BuildContext context, FinOpsSection section) {
       ),
     ),
   );
+}
+
+/// Pull-to-refresh: asks for a fresh snapshot and waits until the bloc has
+/// produced it (or failed), so the indicator spins for the real duration.
+Future<void> _refreshFinOps(BuildContext context) async {
+  final bloc = context.read<FinOpsBloc>();
+  final before = bloc.state;
+  final beforeRevision = before is FinOpsLoaded ? before.revision : -1;
+  bloc.add(const LoadFinOpsData(forceRefresh: true));
+  try {
+    await bloc.stream
+        .firstWhere(
+          (s) =>
+              s is FinOpsError ||
+              (s is FinOpsLoaded && s.revision != beforeRevision),
+        )
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {
+    // Timeout or closed bloc: stop the spinner; the state shows the outcome.
+  }
+}
+
+/// Surfaces mutation/refresh errors that arrive on top of loaded data.
+class _FinOpsMessageListener extends StatelessWidget {
+  final Widget child;
+  const _FinOpsMessageListener({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocListener<FinOpsBloc, FinOpsState>(
+      listenWhen: (previous, current) =>
+          current is FinOpsLoaded &&
+          current.message != null &&
+          (previous is! FinOpsLoaded || previous.revision != current.revision),
+      listener: (context, state) {
+        final message = (state as FinOpsLoaded).message;
+        if (message == null) return;
+        final locale = context.read<LanguageCubit>();
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(locale.translateMessage(message))),
+          );
+      },
+      child: child,
+    );
+  }
+}
+
+class _FinOpsErrorView extends StatelessWidget {
+  final String message;
+  const _FinOpsErrorView({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final textStyles = context.textStyles;
+    final locale = context.watch<LanguageCubit>();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(TablerIcons.alert_circle, size: 40, color: colors.accentRed),
+            const SizedBox(height: 16),
+            Text(
+              locale.translateMessage(message),
+              style: textStyles.bodySans,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () => context.read<FinOpsBloc>().add(
+                const LoadFinOpsData(forceRefresh: true),
+              ),
+              child: Text(locale.translate('common_retry')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class FinOpsScreen extends StatelessWidget {
@@ -102,46 +187,21 @@ class _FinOpsViewState extends State<FinOpsView> {
           child: Container(height: 1, color: colors.border),
         ),
       ),
-      body: BlocBuilder<FinOpsBloc, FinOpsState>(
-        builder: (context, state) {
-          if (state is FinOpsLoading) {
-            return const FinOpsOverviewShimmer();
-          }
-          if (state is FinOpsError) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      TablerIcons.alert_circle,
-                      size: 40,
-                      color: colors.accentRed,
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      locale.translateMessage(state.message),
-                      style: textStyles.bodySans,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: () => context.read<FinOpsBloc>().add(
-                        const LoadFinOpsData(),
-                      ),
-                      child: Text(locale.translate('common_retry')),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          }
-          if (state is FinOpsLoaded) {
-            return _buildFinOpsOverviewHub(context, state, canManage);
-          }
-          return const SizedBox();
-        },
+      body: _FinOpsMessageListener(
+        child: BlocBuilder<FinOpsBloc, FinOpsState>(
+          builder: (context, state) {
+            if (state is FinOpsLoading) {
+              return const FinOpsOverviewShimmer();
+            }
+            if (state is FinOpsError) {
+              return _FinOpsErrorView(message: state.message);
+            }
+            if (state is FinOpsLoaded) {
+              return _buildFinOpsOverviewHub(context, state, canManage);
+            }
+            return const SizedBox();
+          },
+        ),
       ),
     );
   }
@@ -169,9 +229,7 @@ class _FinOpsViewState extends State<FinOpsView> {
     final hasPending = pendingTransfers > 0 || activeAid > 0;
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<FinOpsBloc>().add(const LoadFinOpsData());
-      },
+      onRefresh: () => _refreshFinOps(context),
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         children: [
@@ -774,37 +832,60 @@ class FinOpsSectionScreen extends StatelessWidget {
         ),
       ),
       floatingActionButton: canManage
-          ? _buildSectionFab(context, locale)
+          ? BlocBuilder<FinOpsBloc, FinOpsState>(
+              buildWhen: (previous, current) =>
+                  previous.runtimeType != current.runtimeType ||
+                  (current is FinOpsLoaded &&
+                      previous is FinOpsLoaded &&
+                      (previous.branches != current.branches ||
+                          previous.responsibleOptions !=
+                              current.responsibleOptions)),
+              builder: (context, state) =>
+                  _buildSectionFab(context, locale, state) ??
+                  const SizedBox.shrink(),
+            )
           : null,
-      body: BlocBuilder<FinOpsBloc, FinOpsState>(
-        builder: (context, state) {
-          if (state is FinOpsLoading) {
+      body: _FinOpsMessageListener(
+        child: BlocBuilder<FinOpsBloc, FinOpsState>(
+          builder: (context, state) {
+            if (state is FinOpsLoading) {
+              return const LedgerListShimmer(itemCount: 6);
+            }
+            if (state is FinOpsError) {
+              return _FinOpsErrorView(message: state.message);
+            }
+            if (state is FinOpsLoaded) {
+              return switch (section) {
+                FinOpsSection.banks => _buildBanksTab(
+                  context,
+                  state,
+                  canManage,
+                ),
+                FinOpsSection.transfers => _buildTransfersTab(
+                  context,
+                  state,
+                  canManage,
+                ),
+                FinOpsSection.aid => _buildAidTab(context, state, canManage),
+                FinOpsSection.encashments => _buildEncashmentsTab(
+                  context,
+                  state,
+                  canManage,
+                ),
+              };
+            }
             return const LedgerListShimmer(itemCount: 6);
-          }
-          if (state is FinOpsLoaded) {
-            return switch (section) {
-              FinOpsSection.banks => _buildBanksTab(context, state, canManage),
-              FinOpsSection.transfers => _buildTransfersTab(
-                context,
-                state,
-                canManage,
-              ),
-              FinOpsSection.aid => _buildAidTab(context, state, canManage),
-              FinOpsSection.encashments => _buildEncashmentsTab(
-                context,
-                state,
-                canManage,
-              ),
-            };
-          }
-          return const SizedBox();
-        },
+          },
+        ),
       ),
     );
   }
 
-  Widget? _buildSectionFab(BuildContext context, LanguageCubit locale) {
-    final state = context.read<FinOpsBloc>().state;
+  Widget? _buildSectionFab(
+    BuildContext context,
+    LanguageCubit locale,
+    FinOpsState state,
+  ) {
     if (state is! FinOpsLoaded) return null;
 
     final (icon, label, action) = switch (section) {
@@ -849,9 +930,7 @@ class FinOpsSectionScreen extends StatelessWidget {
     final oCcy = localizedDecimalFormat(context);
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<FinOpsBloc>().add(const LoadFinOpsData());
-      },
+      onRefresh: () => _refreshFinOps(context),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
         itemCount: state.bankAccounts.length,
@@ -946,9 +1025,22 @@ class FinOpsSectionScreen extends StatelessWidget {
                 if (canManage && bank.isActive) ...[
                   const SizedBox(width: 4),
                   IconButton(
-                    onPressed: () => context.read<FinOpsBloc>().add(
-                      DeleteBankRequested(bank.id),
-                    ),
+                    tooltip: locale.translate('fin_ops_deactivate_bank_title'),
+                    onPressed: () async {
+                      final bloc = context.read<FinOpsBloc>();
+                      final confirmed = await showConfirmDialog(
+                        context,
+                        title: locale.translate(
+                          'fin_ops_deactivate_bank_title',
+                        ),
+                        message: locale.translate(
+                          'fin_ops_deactivate_bank_message',
+                        ),
+                        confirmLabel: locale.translate('fin_ops_deactivate'),
+                      );
+                      if (!confirmed) return;
+                      bloc.add(DeleteBankRequested(bank.id));
+                    },
                     icon: Icon(
                       TablerIcons.power,
                       size: 18,
@@ -991,9 +1083,7 @@ class FinOpsSectionScreen extends StatelessWidget {
     }
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<FinOpsBloc>().add(const LoadFinOpsData());
-      },
+      onRefresh: () => _refreshFinOps(context),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
         itemCount: headerCount + state.storeTransfers.length,
@@ -1051,6 +1141,18 @@ class FinOpsSectionScreen extends StatelessWidget {
           }
           final tr = state.storeTransfers[index - headerCount];
           final isPending = tr.status == 'pending' || tr.status == 'sent';
+          final isCancelled =
+              tr.status == 'cancelled' || tr.status == 'canceled';
+          final statusColor = isPending
+              ? colors.accentAmber
+              : isCancelled
+              ? colors.accentRed
+              : colors.accentGreen;
+          final statusLabel = isPending
+              ? locale.translate('fin_ops_status_pending')
+              : isCancelled
+              ? locale.translate('fin_ops_status_cancelled')
+              : locale.translate('fin_ops_status_received');
 
           return Container(
             padding: const EdgeInsets.all(14),
@@ -1081,19 +1183,13 @@ class FinOpsSectionScreen extends StatelessWidget {
                             vertical: 3,
                           ),
                           decoration: BoxDecoration(
-                            color: isPending
-                                ? colors.accentAmber.withValues(alpha: 0.1)
-                                : colors.accentGreen.withValues(alpha: 0.1),
+                            color: statusColor.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            isPending
-                                ? locale.translate('fin_ops_status_pending')
-                                : locale.translate('fin_ops_status_received'),
+                            statusLabel,
                             style: textStyles.captionSans.copyWith(
-                              color: isPending
-                                  ? colors.accentAmber
-                                  : colors.accentGreen,
+                              color: statusColor,
                               fontWeight: FontWeight.w600,
                               fontSize: 11.5,
                             ),
@@ -1191,9 +1287,7 @@ class FinOpsSectionScreen extends StatelessWidget {
     }
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<FinOpsBloc>().add(const LoadFinOpsData());
-      },
+      onRefresh: () => _refreshFinOps(context),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
         itemCount: state.financialAids.length,
@@ -1350,9 +1444,7 @@ class FinOpsSectionScreen extends StatelessWidget {
     }
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<FinOpsBloc>().add(const LoadFinOpsData());
-      },
+      onRefresh: () => _refreshFinOps(context),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
         itemCount: state.encashments.length,
@@ -1449,26 +1541,36 @@ void _showEncashmentModal(BuildContext context, FinOpsLoaded state) {
   final locale = context.read<LanguageCubit>();
   final textStyles = context.textStyles;
   final cashRepo = context.read<CashRepository>();
+  // The sheet opens on the root navigator, above this screen's BlocProvider:
+  // capture the bloc here instead of reading it from the sheet's context.
+  final finOpsBloc = context.read<FinOpsBloc>();
   final amountCtrl = TextEditingController();
   CashRegister? selectedRegister;
   ResponsibleOption? selectedResponsible;
   var registers = <CashRegister>[];
   var loaded = false;
+  String? loadError;
 
   LedgerBottomSheet.show(
     context: context,
     disposables: [amountCtrl],
     title: locale.translate('fin_ops_new_encashment'),
-    builder: (context, setSheetState) {
+    builder: (sheetContext, setSheetState) {
       if (!loaded) {
         loaded = true;
-        cashRepo.getRegisters().then((list) {
-          if (!context.mounted) return;
-          setSheetState(() {
-            registers = list;
-            selectedRegister = list.isNotEmpty ? list.first : null;
-          });
-        });
+        cashRepo
+            .getRegisters()
+            .then((list) {
+              if (!sheetContext.mounted) return;
+              setSheetState(() {
+                registers = list;
+                selectedRegister = list.isNotEmpty ? list.first : null;
+              });
+            })
+            .catchError((Object e) {
+              if (!sheetContext.mounted) return;
+              setSheetState(() => loadError = userFacingError(e));
+            });
         if (state.responsibleOptions.isNotEmpty) {
           selectedResponsible = state.responsibleOptions.first;
         }
@@ -1477,6 +1579,15 @@ void _showEncashmentModal(BuildContext context, FinOpsLoaded state) {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (loadError != null) ...[
+            Text(
+              locale.translateMessage(loadError!),
+              style: textStyles.captionSans.copyWith(
+                color: sheetContext.colors.accentRed,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           Text(
             locale.translate('fin_ops_register'),
             style: textStyles.bodySans.copyWith(fontWeight: FontWeight.w500),
@@ -1533,21 +1644,24 @@ void _showEncashmentModal(BuildContext context, FinOpsLoaded state) {
           const SizedBox(height: 20),
           ElevatedButton(
             onPressed: () {
-              final amt = parseLocalizedNumber(context, amountCtrl.text.trim());
+              final amt = parseLocalizedNumber(
+                sheetContext,
+                amountCtrl.text.trim(),
+              );
               if (amt == null ||
                   amt <= 0 ||
                   selectedRegister == null ||
                   selectedResponsible == null) {
                 return;
               }
-              context.read<FinOpsBloc>().add(
+              finOpsBloc.add(
                 CreateEncashmentRequested(
                   registerId: selectedRegister!.id,
                   responsibleEmployeeId: selectedResponsible!.id,
                   amount: amt,
                 ),
               );
-              Navigator.pop(context);
+              Navigator.pop(sheetContext);
             },
             child: Text(locale.translate('save_to_ledger')),
           ),
@@ -1560,26 +1674,27 @@ void _showEncashmentModal(BuildContext context, FinOpsLoaded state) {
 void _showCreateBankSheet(BuildContext context) {
   final locale = context.read<LanguageCubit>();
   final textStyles = context.textStyles;
+  final finOpsBloc = context.read<FinOpsBloc>();
   final nameCtrl = TextEditingController();
 
   LedgerBottomSheet.show(
     context: context,
     disposables: [nameCtrl],
     title: locale.translate('fin_ops_new_bank'),
-    builder: (context, setSheetState) => TextField(
+    builder: (sheetContext, setSheetState) => TextField(
       controller: nameCtrl,
       style: textStyles.bodySans,
       decoration: InputDecoration(
         labelText: locale.translate('fin_ops_bank_name'),
       ),
     ),
-    footerBuilder: (context, setSheetState) {
+    footerBuilder: (sheetContext, setSheetState) {
       return ElevatedButton(
         onPressed: () {
           final name = nameCtrl.text.trim();
           if (name.isEmpty) return;
-          context.read<FinOpsBloc>().add(CreateBankRequested(name));
-          Navigator.pop(context);
+          finOpsBloc.add(CreateBankRequested(name));
+          Navigator.pop(sheetContext);
         },
         child: Text(locale.translate('common_create')),
       );
@@ -1591,17 +1706,19 @@ void _showTransferModal(BuildContext context, List<Branch> branches) {
   final locale = context.read<LanguageCubit>();
   final textStyles = context.textStyles;
 
+  final finOpsBloc = context.read<FinOpsBloc>();
   Branch? selectedFromBranch = branches.isNotEmpty ? branches.first : null;
   Branch? selectedToBranch = branches.length > 1
       ? branches[1]
       : (branches.isNotEmpty ? branches.first : null);
   final amountCtrl = TextEditingController();
+  String? validationError;
 
   LedgerBottomSheet.show(
     context: context,
     disposables: [amountCtrl],
     title: locale.translate('fin_ops_new_transfer'),
-    builder: (context, setSheetState) => Column(
+    builder: (sheetContext, setSheetState) => Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1614,18 +1731,18 @@ void _showTransferModal(BuildContext context, List<Branch> branches) {
           borderRadius: 8.0,
           title: Text(
             selectedFromBranch != null
-                ? context.read<LanguageCubit>().translateMessage(
-                    selectedFromBranch!.name,
-                  )
+                ? locale.translateMessage(selectedFromBranch!.name)
                 : locale.translate('common_select'),
             style: textStyles.bodySans,
           ),
           items: branches,
           selectedValue: selectedFromBranch,
-          itemLabelBuilder: (b) =>
-              context.read<LanguageCubit>().translateMessage(b?.name ?? ''),
+          itemLabelBuilder: (b) => locale.translateMessage(b?.name ?? ''),
           onSelected: (b) {
-            setSheetState(() => selectedFromBranch = b);
+            setSheetState(() {
+              selectedFromBranch = b;
+              validationError = null;
+            });
           },
           cardPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           tilePadding: EdgeInsets.zero,
@@ -1640,18 +1757,18 @@ void _showTransferModal(BuildContext context, List<Branch> branches) {
           borderRadius: 8.0,
           title: Text(
             selectedToBranch != null
-                ? context.read<LanguageCubit>().translateMessage(
-                    selectedToBranch!.name,
-                  )
+                ? locale.translateMessage(selectedToBranch!.name)
                 : locale.translate('common_select'),
             style: textStyles.bodySans,
           ),
           items: branches,
           selectedValue: selectedToBranch,
-          itemLabelBuilder: (b) =>
-              context.read<LanguageCubit>().translateMessage(b?.name ?? ''),
+          itemLabelBuilder: (b) => locale.translateMessage(b?.name ?? ''),
           onSelected: (b) {
-            setSheetState(() => selectedToBranch = b);
+            setSheetState(() {
+              selectedToBranch = b;
+              validationError = null;
+            });
           },
           cardPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
           tilePadding: EdgeInsets.zero,
@@ -1664,24 +1781,40 @@ void _showTransferModal(BuildContext context, List<Branch> branches) {
             labelText: locale.translate('fin_ops_transfer_amount'),
           ),
         ),
+        if (validationError != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            locale.translate(validationError!),
+            style: textStyles.captionSans.copyWith(
+              color: sheetContext.colors.accentRed,
+            ),
+          ),
+        ],
         const SizedBox(height: 20),
         ElevatedButton(
           onPressed: () {
-            final amt = parseLocalizedNumber(context, amountCtrl.text.trim());
+            final amt = parseLocalizedNumber(
+              sheetContext,
+              amountCtrl.text.trim(),
+            );
             if (amt == null ||
                 amt <= 0 ||
                 selectedFromBranch == null ||
                 selectedToBranch == null) {
               return;
             }
-            context.read<FinOpsBloc>().add(
+            if (selectedFromBranch!.id == selectedToBranch!.id) {
+              setSheetState(() => validationError = 'fin_ops_err_same_branch');
+              return;
+            }
+            finOpsBloc.add(
               CreateStoreTransferRequested(
                 fromBranch: selectedFromBranch!.id,
                 toBranch: selectedToBranch!.id,
                 amount: amt,
               ),
             );
-            Navigator.pop(context);
+            Navigator.pop(sheetContext);
           },
           child: Text(locale.translate('save_to_ledger')),
         ),
@@ -1695,6 +1828,9 @@ void _showAidModal(BuildContext context, FinOpsLoaded state) {
   final textStyles = context.textStyles;
   final amountCtrl = TextEditingController();
   final hrRepo = context.read<HrRepository>();
+  final cashRepo = context.read<CashRepository>();
+  final finOpsBloc = context.read<FinOpsBloc>();
+  String? loadError;
   Employee? selectedEmployee;
   var employees = <Employee>[];
   var loaded = false;
@@ -1706,28 +1842,50 @@ void _showAidModal(BuildContext context, FinOpsLoaded state) {
     context: context,
     disposables: [amountCtrl],
     title: locale.translate('fin_ops_new_aid'),
-    builder: (context, setSheetState) {
+    builder: (sheetContext, setSheetState) {
       if (!loaded) {
         loaded = true;
-        hrRepo.getEmployees().then((list) {
-          if (!context.mounted) return;
-          setSheetState(() {
-            employees = list.where((e) => !e.isArchived).toList();
-            selectedEmployee = employees.isNotEmpty ? employees.first : null;
-          });
-        });
-        context.read<CashRepository>().getRegisters().then((list) {
-          if (!context.mounted) return;
-          setSheetState(() {
-            registers = list;
-            selectedRegister = list.isNotEmpty ? list.first : null;
-          });
-        });
+        void onLoadError(Object e) {
+          if (!sheetContext.mounted) return;
+          setSheetState(() => loadError = userFacingError(e));
+        }
+
+        hrRepo
+            .getEmployees()
+            .then((list) {
+              if (!sheetContext.mounted) return;
+              setSheetState(() {
+                employees = list.where((e) => !e.isArchived).toList();
+                selectedEmployee = employees.isNotEmpty
+                    ? employees.first
+                    : null;
+              });
+            })
+            .catchError(onLoadError);
+        cashRepo
+            .getRegisters()
+            .then((list) {
+              if (!sheetContext.mounted) return;
+              setSheetState(() {
+                registers = list;
+                selectedRegister = list.isNotEmpty ? list.first : null;
+              });
+            })
+            .catchError(onLoadError);
       }
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (loadError != null) ...[
+            Text(
+              locale.translateMessage(loadError!),
+              style: textStyles.captionSans.copyWith(
+                color: sheetContext.colors.accentRed,
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           Text(
             locale.translate('fin_ops_select_employee'),
             style: textStyles.bodySans.copyWith(fontWeight: FontWeight.w500),
@@ -1795,9 +1953,12 @@ void _showAidModal(BuildContext context, FinOpsLoaded state) {
           ],
           ElevatedButton(
             onPressed: () {
-              final amt = parseLocalizedNumber(context, amountCtrl.text.trim());
+              final amt = parseLocalizedNumber(
+                sheetContext,
+                amountCtrl.text.trim(),
+              );
               if (amt == null || amt <= 0 || selectedEmployee == null) return;
-              context.read<FinOpsBloc>().add(
+              finOpsBloc.add(
                 CreateFinancialAidRequested(
                   employeeId: selectedEmployee!.id,
                   amount: amt,
@@ -1805,7 +1966,7 @@ void _showAidModal(BuildContext context, FinOpsLoaded state) {
                   registerId: selectedRegister?.id,
                 ),
               );
-              Navigator.pop(context);
+              Navigator.pop(sheetContext);
             },
             child: Text(locale.translate('save_to_ledger')),
           ),

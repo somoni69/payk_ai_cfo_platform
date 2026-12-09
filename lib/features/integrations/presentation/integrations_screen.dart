@@ -21,7 +21,6 @@ class IntegrationsScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    context.watch<LanguageCubit>();
     return BlocProvider<IntegrationsBloc>(
       create: (context) =>
           IntegrationsBloc(context.read<IntegrationsRepository>())
@@ -124,6 +123,12 @@ class _IntegrationsViewState extends State<IntegrationsView> {
       body: MultiBlocListener(
         listeners: [
           BlocListener<IntegrationsBloc, IntegrationsState>(
+            // Only newly set messages: rebuilds must not replay old toasts.
+            listenWhen: (previous, current) =>
+                (current.errorMessage != null &&
+                    current.errorMessage != previous.errorMessage) ||
+                (current.syncMessage != null &&
+                    current.syncMessage != previous.syncMessage),
             listener: (context, state) {
               if (state.errorMessage != null) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -493,6 +498,9 @@ class _IntegrationsViewState extends State<IntegrationsView> {
 
     LedgerBottomSheet.show<void>(
       context: context,
+      // Disposed after the close animation; `whenComplete` fired on pop and
+      // the still-animating TextField used a disposed controller.
+      disposables: [phoneController],
       title: locale.translate('integrations_sms_modal_title'),
       builder: (sheetCtx, setSheetState) {
         return BlocProvider.value(
@@ -603,7 +611,7 @@ class _IntegrationsViewState extends State<IntegrationsView> {
           ),
         );
       },
-    ).whenComplete(phoneController.dispose);
+    );
   }
 
   void _showAiTestModal(BuildContext context) {

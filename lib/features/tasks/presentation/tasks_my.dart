@@ -403,41 +403,39 @@ extension _TasksMyTab on _TasksViewMixin {
   Future<void> _showRejectSheet(BuildContext context, Task task) async {
     final textStyles = context.textStyles;
     final language = context.read<LanguageCubit>();
+    final tasksBloc = context.read<TasksBloc>();
     final reasonCtrl = TextEditingController();
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: language.translate('tasks_review_reject_title'),
-        builder: (context, setSheetState) {
-          return TextField(
-            controller: reasonCtrl,
-            maxLines: 3,
-            style: textStyles.bodySans,
-            decoration: InputDecoration(
-              labelText: language.translate('tasks_review_reject_reason_hint'),
-            ),
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              context.read<TasksBloc>().add(
-                RejectTaskRequested(
-                  taskId: task.id,
-                  reason: reasonCtrl.text.trim().isEmpty
-                      ? null
-                      : reasonCtrl.text.trim(),
-                ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(language.translate('tasks_review_reject')),
-          );
-        },
-      );
-    } finally {
-      reasonCtrl.dispose();
-    }
+    await LedgerBottomSheet.show(
+      context: context,
+      title: language.translate('tasks_review_reject_title'),
+      disposables: [reasonCtrl],
+      builder: (sheetContext, setSheetState) {
+        return TextField(
+          controller: reasonCtrl,
+          maxLines: 3,
+          style: textStyles.bodySans,
+          decoration: InputDecoration(
+            labelText: language.translate('tasks_review_reject_reason_hint'),
+          ),
+        );
+      },
+      footerBuilder: (sheetContext, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            tasksBloc.add(
+              RejectTaskRequested(
+                taskId: task.id,
+                reason: reasonCtrl.text.trim().isEmpty
+                    ? null
+                    : reasonCtrl.text.trim(),
+              ),
+            );
+            Navigator.pop(sheetContext);
+          },
+          child: Text(language.translate('tasks_review_reject')),
+        );
+      },
+    );
   }
 
   Future<void> _showPersonalTaskSheet(
@@ -456,156 +454,148 @@ extension _TasksMyTab on _TasksViewMixin {
     TaskPriority priority = editing?.priority ?? TaskPriority.medium;
     TaskStatus status = editing?.status ?? TaskStatus.todo;
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: language.translate(
-          editing == null ? 'tasks_my_new' : 'tasks_my_edit',
-        ),
-        builder: (context, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextField(
-                controller: titleCtrl,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: language.translate('tasks_field_title'),
-                ),
+    await LedgerBottomSheet.show(
+      context: context,
+      title: language.translate(
+        editing == null ? 'tasks_my_new' : 'tasks_my_edit',
+      ),
+      disposables: [titleCtrl, descCtrl],
+      builder: (sheetContext, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: language.translate('tasks_field_title'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: descCtrl,
-                style: textStyles.bodySans,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  labelText: language.translate('tasks_field_description'),
-                ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: descCtrl,
+              style: textStyles.bodySans,
+              maxLines: 3,
+              decoration: InputDecoration(
+                labelText: language.translate('tasks_field_description'),
               ),
-              const SizedBox(height: 12),
-              InkWell(
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: dueDate,
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime.now().add(const Duration(days: 365 * 2)),
-                  );
-                  if (picked != null) {
-                    setSheetState(() => dueDate = picked);
-                  }
-                },
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: language.translate('tasks_field_due_date'),
-                    suffixIcon: const Icon(
-                      TablerIcons.calendar,
-                      size: LedgerIconSize.md,
-                    ),
-                  ),
-                  child: Text(
-                    formatLocalizedDateTime(
-                      context,
-                      dueDate,
-                      style: LocalizedDateTimeStyle.date,
-                    ),
-                    style: textStyles.bodySans,
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: sheetContext,
+                  initialDate: dueDate,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime.now().add(const Duration(days: 365 * 2)),
+                );
+                if (picked != null && sheetContext.mounted) {
+                  setSheetState(() => dueDate = picked);
+                }
+              },
+              child: InputDecorator(
+                decoration: InputDecoration(
+                  labelText: language.translate('tasks_field_due_date'),
+                  suffixIcon: const Icon(
+                    TablerIcons.calendar,
+                    size: LedgerIconSize.md,
                   ),
                 ),
+                child: Text(
+                  formatLocalizedDateTime(
+                    sheetContext,
+                    dueDate,
+                    style: LocalizedDateTimeStyle.date,
+                  ),
+                  style: textStyles.bodySans,
+                ),
               ),
+            ),
+            const SizedBox(height: 12),
+            ExpansibleWidget<TaskPriority>.selection(
+              cardPadding: EdgeInsets.zero,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+              title: Text(
+                language.translate(priority.localizationKey),
+                style: textStyles.bodySans.copyWith(
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              items: TaskPriority.values,
+              selectedValue: priority,
+              itemLabelBuilder: (p) => language.translate(p.localizationKey),
+              onSelected: (v) => setSheetState(() => priority = v),
+            ),
+            if (editing != null) ...[
               const SizedBox(height: 12),
-              ExpansibleWidget<TaskPriority>.selection(
+              ExpansibleWidget<TaskStatus>.selection(
                 cardPadding: EdgeInsets.zero,
                 tilePadding: const EdgeInsets.symmetric(horizontal: 8),
                 title: Text(
-                  language.translate(priority.localizationKey),
+                  language.translate(status.localizationKey),
                   style: textStyles.bodySans.copyWith(
                     fontWeight: FontWeight.w500,
                   ),
                 ),
-                items: TaskPriority.values,
-                selectedValue: priority,
-                itemLabelBuilder: (p) => language.translate(p.localizationKey),
-                onSelected: (v) => setSheetState(() => priority = v),
+                items: TaskStatus.values,
+                selectedValue: status,
+                itemLabelBuilder: (s) => language.translate(s.localizationKey),
+                onSelected: (v) => setSheetState(() => status = v),
               ),
-              if (editing != null) ...[
-                const SizedBox(height: 12),
-                ExpansibleWidget<TaskStatus>.selection(
-                  cardPadding: EdgeInsets.zero,
-                  tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                  title: Text(
-                    language.translate(status.localizationKey),
-                    style: textStyles.bodySans.copyWith(
-                      fontWeight: FontWeight.w500,
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                height: kLedgerModalButtonHeight,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    tasksBloc.add(DeletePersonalTaskRequested(editing.id));
+                    Navigator.pop(sheetContext);
+                  },
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: colors.accentRed,
+                    side: BorderSide(
+                      color: colors.accentRed.withValues(alpha: 0.5),
                     ),
                   ),
-                  items: TaskStatus.values,
-                  selectedValue: status,
-                  itemLabelBuilder: (s) =>
-                      language.translate(s.localizationKey),
-                  onSelected: (v) => setSheetState(() => status = v),
+                  icon: const Icon(TablerIcons.trash, size: LedgerIconSize.md),
+                  label: Text(language.translate('common_delete')),
                 ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  height: kLedgerModalButtonHeight,
-                  child: OutlinedButton.icon(
-                    onPressed: () {
-                      tasksBloc.add(DeletePersonalTaskRequested(editing.id));
-                      Navigator.pop(context);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: colors.accentRed,
-                      side: BorderSide(
-                        color: colors.accentRed.withValues(alpha: 0.5),
-                      ),
-                    ),
-                    icon: const Icon(
-                      TablerIcons.trash,
-                      size: LedgerIconSize.md,
-                    ),
-                    label: Text(language.translate('common_delete')),
-                  ),
-                ),
-              ],
+              ),
             ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              final title = titleCtrl.text.trim();
-              if (title.isEmpty) return;
-              final input = PersonalTaskInput(
-                title: title,
-                description: descCtrl.text.trim().isEmpty
-                    ? null
-                    : descCtrl.text.trim(),
-                dueDate: dueDate,
-                priority: priority,
-                status: editing == null ? null : status,
+          ],
+        );
+      },
+      footerBuilder: (sheetContext, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            final title = titleCtrl.text.trim();
+            if (title.isEmpty) return;
+            final input = PersonalTaskInput(
+              title: title,
+              description: descCtrl.text.trim().isEmpty
+                  ? null
+                  : descCtrl.text.trim(),
+              dueDate: dueDate,
+              priority: priority,
+              status: editing == null ? null : status,
+            );
+            if (editing != null) {
+              tasksBloc.add(
+                UpdatePersonalTaskRequested(taskId: editing.id, input: input),
               );
-              if (editing != null) {
-                tasksBloc.add(
-                  UpdatePersonalTaskRequested(taskId: editing.id, input: input),
-                );
-              } else {
-                tasksBloc.add(CreatePersonalTaskRequested(input));
-              }
-              Navigator.pop(context);
-            },
-            child: Text(
-              language.translate(
-                editing == null ? 'common_create' : 'common_save',
-              ),
+            } else {
+              tasksBloc.add(CreatePersonalTaskRequested(input));
+            }
+            Navigator.pop(sheetContext);
+          },
+          child: Text(
+            language.translate(
+              editing == null ? 'common_create' : 'common_save',
             ),
-          );
-        },
-      );
-    } finally {
-      titleCtrl.dispose();
-      descCtrl.dispose();
-    }
+          ),
+        );
+      },
+    );
   }
 }

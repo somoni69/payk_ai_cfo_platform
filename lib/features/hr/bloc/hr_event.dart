@@ -32,6 +32,16 @@ class LoadHrSection extends HrEvent {
   List<Object?> get props => [section, forceRefresh];
 }
 
+/// Loads archived employees for the staff "Archive" filter.
+class LoadArchivedEmployees extends HrEvent {
+  final bool forceRefresh;
+
+  const LoadArchivedEmployees({this.forceRefresh = false});
+
+  @override
+  List<Object?> get props => [forceRefresh];
+}
+
 class CreateEmployeeRequested extends HrEvent {
   final Employee employee;
 

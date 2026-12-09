@@ -64,7 +64,9 @@ class _CashPosViewState extends State<CashPosView> {
   String? _paykPricedKey;
   String? _paykError;
   Timer? _paykDebounce;
-  Timer? _paykPoll;
+  ForegroundTicker? _paykPoll;
+  var _paykPollInFlight = false;
+  LoyaltyRepository? _loyaltyRepo;
 
   bool get _pinNeeded => _isCashier && _pinSet;
 
@@ -90,14 +92,18 @@ class _CashPosViewState extends State<CashPosView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _loyaltyRepo = context.read<LoyaltyRepository>();
+  }
+
+  @override
   void dispose() {
     _paykDebounce?.cancel();
-    _paykPoll?.cancel();
+    _paykPoll?.dispose();
+    _paykPoll = null;
     if (_paykPos != null && _paykPos!.preview.isOpen) {
-      context
-          .read<LoyaltyRepository>()
-          .cancelPreview(_paykPos!.preview.id)
-          .catchError((_) {});
+      _loyaltyRepo?.cancelPreview(_paykPos!.preview.id).catchError((_) {});
     }
     _paykCodeController.dispose();
     _scanController.dispose();
@@ -177,16 +183,20 @@ class _CashPosViewState extends State<CashPosView> {
   }
 
   void _startPaykPoll(LoyaltyPreview preview) {
-    _paykPoll?.cancel();
+    _paykPoll?.dispose();
+    _paykPoll = null;
     if (preview.state != 'pending') return;
-    _paykPoll = Timer.periodic(const Duration(seconds: 2), (_) {
+    _paykPoll = ForegroundTicker(const Duration(seconds: 2), () {
       _refreshPaykPreview();
     });
   }
 
   Future<void> _refreshPaykPreview() async {
     final current = _paykPos;
-    if (current == null || _submitting || _paykPricing) return;
+    if (current == null || _submitting || _paykPricing || _paykPollInFlight) {
+      return;
+    }
+    _paykPollInFlight = true;
     try {
       final next = await context.read<LoyaltyRepository>().preview(
         current.preview.id,
@@ -210,7 +220,10 @@ class _CashPosViewState extends State<CashPosView> {
         _paykPos = next;
         if (changed) _paykAcked = false;
       });
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _paykPollInFlight = false;
+    }
   }
 
   void _schedulePaykPrice() {
@@ -318,7 +331,8 @@ class _CashPosViewState extends State<CashPosView> {
 
   void _dropPayk({bool cancelServer = false, String? error}) {
     _paykDebounce?.cancel();
-    _paykPoll?.cancel();
+    _paykPoll?.dispose();
+    _paykPoll = null;
     final current = _paykPos;
     if (cancelServer && current != null && current.preview.isOpen) {
       context
@@ -834,7 +848,7 @@ class _CashPosViewState extends State<CashPosView> {
     });
     if (local.isNotEmpty) {
       await _pickProduct(local.first);
-      setState(() => _scanning = false);
+      if (mounted) setState(() => _scanning = false);
       return;
     }
     try {
@@ -950,7 +964,11 @@ class _CashPosViewState extends State<CashPosView> {
       if (!mounted) return;
       context.read<CashBloc>().add(const LoadCashData());
       _paykDebounce?.cancel();
-      _paykPoll?.cancel();
+      _paykPoll?.dispose();
+      _paykPoll = null;
+      _gotController.clear();
+      _cashPartController.clear();
+      _cashlessPartController.clear();
       setState(() {
         _lines.clear();
         _heldId = null;
@@ -1022,7 +1040,10 @@ class _CashPosViewState extends State<CashPosView> {
       );
       if (!mounted) return;
       setState(() => _heldCount = carts.length);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _paykPollInFlight = false;
+    }
   }
 
   Future<void> _hold() async {
@@ -1055,20 +1076,40 @@ class _CashPosViewState extends State<CashPosView> {
       ),
     );
     if (ok != true || !mounted) {
-      label.dispose();
+      Future<void>.delayed(const Duration(milliseconds: 350), label.dispose);
+      return;
+    }
+    final registerId = int.tryParse(_registerId ?? '');
+    if (registerId == null) {
+      Future<void>.delayed(const Duration(milliseconds: 350), label.dispose);
       return;
     }
     try {
       await context.read<PosDocumentsRepository>().holdCart(
-        registerId: int.parse(_registerId!),
+        registerId: registerId,
         label: label.text,
         lines: _saleLines,
         receiptDiscountPercent: _receiptDiscountPercent,
       );
       if (!mounted) return;
+      _paykDebounce?.cancel();
+      _paykPoll?.dispose();
+      _paykPoll = null;
+      if (_paykPos != null && _paykPos!.preview.isOpen) {
+        _loyaltyRepo?.cancelPreview(_paykPos!.preview.id).catchError((_) {});
+      }
+      _gotController.clear();
+      _cashPartController.clear();
+      _cashlessPartController.clear();
       setState(() {
         _lines.clear();
         _heldId = null;
+        _receiptDiscountPercent = null;
+        _paykPos = null;
+        _paykSeen = null;
+        _paykAcked = true;
+        _paykPricedKey = null;
+        _paykError = null;
         _error = null;
       });
       await _loadHeld();
@@ -1080,7 +1121,7 @@ class _CashPosViewState extends State<CashPosView> {
       if (!mounted) return;
       setState(() => _error = language.resolveMessage(error.toString()));
     }
-    label.dispose();
+    Future<void>.delayed(const Duration(milliseconds: 350), label.dispose);
   }
 
   Future<void> _openHeld() async {
@@ -1126,7 +1167,10 @@ class _CashPosViewState extends State<CashPosView> {
               trailing: IconButton(
                 onPressed: () async {
                   String? pin;
-                  if (_pinNeeded) pin = await _askSalePin(language);
+                  if (_pinNeeded) {
+                    pin = await _askSalePin(language);
+                    if (pin == null || pin.isEmpty) return;
+                  }
                   if (!mounted) return;
                   try {
                     await context.read<PosDocumentsRepository>().archiveHeld(
@@ -1218,14 +1262,15 @@ class _CashPosViewState extends State<CashPosView> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dlg, 0),
+            onPressed: () => Navigator.pop(dlg, null),
             child: Text(language.translate('common_cancel')),
           ),
           ElevatedButton(
             onPressed: () {
-              final parsed = double.tryParse(
-                controller.text.replaceAll(',', '.'),
-              );
+              final raw = controller.text.trim();
+              final parsed = raw.isEmpty
+                  ? 0.0
+                  : double.tryParse(raw.replaceAll(',', '.'));
               Navigator.pop(dlg, parsed);
             },
             child: Text(language.translate('common_save')),
@@ -1233,7 +1278,7 @@ class _CashPosViewState extends State<CashPosView> {
         ],
       ),
     );
-    controller.dispose();
+    Future<void>.delayed(const Duration(milliseconds: 350), controller.dispose);
     if (!mounted || value == null) return;
     setState(() {
       line.discountPercent = value <= 0 || value > 100 ? null : value;

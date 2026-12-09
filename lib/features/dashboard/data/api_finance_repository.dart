@@ -41,21 +41,17 @@ class ApiFinanceRepository implements FinanceRepository {
     try {
       final data = await _getOverviewData();
 
-      final double currentBalance =
-          (data['balance'] ??
-                  data['cash_balance'] ??
-                  data['cashBalance'] ??
-                  0.0)
-              .toDouble();
-      final double revenue = (data['revenue'] ?? 0.0).toDouble();
-      final double expenses = (data['expenses'] ?? data['expense'] ?? 0.0)
-          .toDouble();
-      final double profit =
-          (data['profit'] ??
-                  data['net_profit'] ??
-                  data['netProfit'] ??
-                  (revenue - expenses))
-              .toDouble();
+      final double currentBalance = _toDouble(
+        data['balance'] ?? data['cash_balance'] ?? data['cashBalance'],
+      );
+      final double revenue = _toDouble(data['revenue']);
+      final double expenses = _toDouble(data['expenses'] ?? data['expense']);
+      final double profit = _toDouble(
+        data['profit'] ??
+            data['net_profit'] ??
+            data['netProfit'] ??
+            (revenue - expenses),
+      );
 
       final deltasMap =
           (data['deltas'] as Map<String, dynamic>?) ??
@@ -156,11 +152,12 @@ class ApiFinanceRepository implements FinanceRepository {
 
       final double runningBalance = _toDouble(data['balance']);
 
-      // Сортируем по дате по возрастанию
-      final sortedList = List.from(list);
-      sortedList.sort(
-        (a, b) => (a['date'] as String).compareTo(b['date'] as String),
-      );
+      final sortedList = list.whereType<Map>().toList()
+        ..sort(
+          (a, b) => (a['date'] ?? '').toString().compareTo(
+            (b['date'] ?? '').toString(),
+          ),
+        );
 
       // Вычисляем исторический остаток кассы на конец каждого дня,
       // рассчитывая нетто-потоки в обратном направлении от текущего баланса
@@ -176,13 +173,15 @@ class ApiFinanceRepository implements FinanceRepository {
       double currentBalance = startBalance;
 
       for (final item in sortedList) {
+        final parsedDate = DateTime.tryParse((item['date'] ?? '').toString());
+        if (parsedDate == null) continue;
         final double income = _toDouble(item['income']);
         final double expense = _toDouble(item['expense']);
         currentBalance += (income - expense);
 
         points.add(
           CashFlowPoint(
-            date: DateTime.parse(item['date'] as String),
+            date: parsedDate,
             amount: currentBalance,
             income: income,
             expense: expense,

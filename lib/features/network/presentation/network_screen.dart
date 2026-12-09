@@ -39,7 +39,6 @@ class NetworkScreen extends StatefulWidget {
 class _NetworkScreenState extends State<NetworkScreen> {
   @override
   Widget build(BuildContext context) {
-    context.watch<LanguageCubit>();
     NetworkRepository repo;
     try {
       repo = context.read<NetworkRepository>();
@@ -118,6 +117,13 @@ class _NetworkViewState extends State<_NetworkView> {
               )
             : null,
         body: BlocConsumer<NetworkBloc, NetworkState>(
+          // Only a *new* action message produces a SnackBar; rebuilds (period
+          // switch, refresh) must not replay the previous one.
+          listenWhen: (previous, current) =>
+              current is NetworkLoaded &&
+              current.actionMessage != null &&
+              (previous is! NetworkLoaded ||
+                  previous.actionNonce != current.actionNonce),
           listener: (context, state) {
             if (state is NetworkLoaded && state.actionMessage != null) {
               final msg = state.actionMessage!;
@@ -128,7 +134,7 @@ class _NetworkViewState extends State<_NetworkView> {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(text),
-                  backgroundColor: _isNetworkSuccess(msg)
+                  backgroundColor: !state.actionFailed && _isNetworkSuccess(msg)
                       ? colors.accentGreen
                       : colors.accentRed,
                 ),
@@ -150,66 +156,63 @@ class _NetworkViewState extends State<_NetworkView> {
                         forceRefresh: true,
                       ),
                     );
-                    await bloc.stream.firstWhere(
-                      (s) =>
-                          s is NetworkError ||
-                          (s is NetworkLoaded && !s.isSummaryLoading),
-                    );
+                    try {
+                      await bloc.stream
+                          .firstWhere(
+                            (s) =>
+                                s is NetworkError ||
+                                (s is NetworkLoaded && !s.isSummaryLoading),
+                          )
+                          .timeout(const Duration(seconds: 15));
+                    } catch (_) {
+                      // Timeout / closed bloc: stop the refresh control.
+                    }
                   },
                 ),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
-                  sliver: SliverList(
-                    delegate: SliverChildListDelegate([
-                      Text(
-                        language.translate('network_description'),
-                        style: textStyles.captionSans.copyWith(
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (state is NetworkLoading) ...[
-                        const NetworkOverviewShimmer(),
-                      ] else if (state is NetworkError) ...[
-                        _buildErrorState(context, state.message),
-                      ] else if (state is NetworkLoaded) ...[
-                        if (state.actingStore != null) ...[
-                          _buildActingStoreBanner(context, state.actingStore!),
-                          const SizedBox(height: 12),
-                        ],
-                        _buildSummaryCard(context, state),
-                        const SizedBox(height: 20),
-                        Text(
-                          language.translate('network_stores_list'),
-                          style: textStyles.h2Sans.copyWith(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: colors.textPrimary,
+                  sliver: SliverMainAxisGroup(
+                    slivers: [
+                      SliverList(
+                        delegate: SliverChildListDelegate([
+                          Text(
+                            language.translate('network_description'),
+                            style: textStyles.captionSans.copyWith(
+                              color: colors.textSecondary,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        if (state.stores.isEmpty)
-                          _buildEmptyStores(context, isOwner: isOwner)
-                        else
-                          for (final store in state.stores) ...[
-                            _buildStoreCard(
-                              context,
-                              store,
-                              state.summary.firstWhere(
-                                (s) => s.storeId == store.id,
-                                orElse: () => StoreSummaryRow(
-                                  storeId: store.id,
-                                  storeName: store.name,
-                                  isActive: store.isActive,
-                                ),
+                          const SizedBox(height: 12),
+                          if (state is NetworkLoading) ...[
+                            const NetworkOverviewShimmer(),
+                          ] else if (state is NetworkError) ...[
+                            _buildErrorState(context, state.message),
+                          ] else if (state is NetworkLoaded) ...[
+                            if (state.actingStore != null) ...[
+                              _buildActingStoreBanner(
+                                context,
+                                state.actingStore!,
                               ),
-                              isCurrent: store.id == state.actingStore?.id,
-                              summaryLoading: state.isSummaryLoading,
+                              const SizedBox(height: 12),
+                            ],
+                            _buildSummaryCard(context, state),
+                            const SizedBox(height: 20),
+                            Text(
+                              language.translate('network_stores_list'),
+                              style: textStyles.h2Sans.copyWith(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                color: colors.textPrimary,
+                              ),
                             ),
                             const SizedBox(height: 10),
+                            if (state.stores.isEmpty)
+                              _buildEmptyStores(context, isOwner: isOwner),
                           ],
-                      ],
-                    ]),
+                        ]),
+                      ),
+                      if (state is NetworkLoaded && state.stores.isNotEmpty)
+                        _buildStoreList(context, state),
+                    ],
                   ),
                 ),
               ],
@@ -275,10 +278,22 @@ class _NetworkViewState extends State<_NetworkView> {
             onPressed: () async {
               final bloc = context.read<NetworkBloc>();
               bloc.add(const LeaveStoreRequested());
-              await bloc.stream.firstWhere(
-                (s) => s is NetworkLoaded && !s.isSubmitting,
-              );
+              NetworkState next;
+              try {
+                next = await bloc.stream
+                    .firstWhere((s) => s is NetworkLoaded && !s.isSubmitting)
+                    .timeout(const Duration(seconds: 15));
+              } catch (_) {
+                return; // Timeout / closed bloc: keep the current store.
+              }
               if (!context.mounted) return;
+              // Only reset caches and the session's store when the server
+              // actually let us leave; on failure the listener shows the error.
+              if (next is! NetworkLoaded ||
+                  next.actionFailed ||
+                  next.actingStore != null) {
+                return;
+              }
               ExpiringRequestCache.invalidateAll();
               context.read<AuthBloc>().add(const ActingStoreUpdated());
             },
@@ -522,9 +537,9 @@ class _NetworkViewState extends State<_NetworkView> {
       try {
         final bloc = context.read<NetworkBloc>();
         bloc.add(EnterStoreRequested(storeId: store.id));
-        final nextState = await bloc.stream.firstWhere(
-          (s) => s is NetworkLoaded && !s.isSubmitting,
-        );
+        final nextState = await bloc.stream
+            .firstWhere((s) => s is NetworkLoaded && !s.isSubmitting)
+            .timeout(const Duration(seconds: 15));
         if (!context.mounted) return;
         if (nextState is NetworkLoaded &&
             nextState.actingStore?.id == store.id) {
@@ -539,7 +554,7 @@ class _NetworkViewState extends State<_NetworkView> {
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(userFacingError(e)),
+            content: Text(language.resolveMessage(userFacingError(e))),
             backgroundColor: colors.accentRed,
           ),
         );
@@ -1085,6 +1100,35 @@ class _NetworkViewState extends State<_NetworkView> {
     );
   }
 
+  /// Lazily built store cards with an O(1) summary lookup per store (the
+  /// previous `firstWhere` per card was O(N²) on every rebuild).
+  Widget _buildStoreList(BuildContext context, NetworkLoaded state) {
+    final summaryByStoreId = <int, StoreSummaryRow>{
+      for (final row in state.summary) row.storeId: row,
+    };
+    return SliverList.builder(
+      itemCount: state.stores.length,
+      itemBuilder: (context, index) {
+        final store = state.stores[index];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: _buildStoreCard(
+            context,
+            store,
+            summaryByStoreId[store.id] ??
+                StoreSummaryRow(
+                  storeId: store.id,
+                  storeName: store.name,
+                  isActive: store.isActive,
+                ),
+            isCurrent: store.id == state.actingStore?.id,
+            summaryLoading: state.isSummaryLoading,
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildErrorState(BuildContext context, String message) {
     final colors = context.colors;
     final textStyles = context.textStyles;
@@ -1127,6 +1171,8 @@ class _NetworkViewState extends State<_NetworkView> {
     final dirNameCtrl = TextEditingController();
     final moduleIds = <int>[];
 
+    String? formError;
+
     LedgerBottomSheet.show(
       context: context,
       disposables: [nameCtrl, locCtrl, dirUserCtrl, dirPassCtrl, dirNameCtrl],
@@ -1134,134 +1180,119 @@ class _NetworkViewState extends State<_NetworkView> {
       builder: (sheetContext, setState) {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 8.0),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: InputDecoration(
-                    labelText: language.translate('network_store_name_label'),
-                    hintText: language.translate('network_store_name_hint'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: InputDecoration(
+                  labelText: language.translate('network_store_name_label'),
+                  hintText: language.translate('network_store_name_hint'),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: locCtrl,
+                decoration: InputDecoration(
+                  labelText: language.translate('network_store_location_label'),
+                  hintText: language.translate('network_store_location_hint'),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                language.translate('network_director_section'),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: dirNameCtrl,
+                decoration: InputDecoration(
+                  labelText: language.translate(
+                    'network_director_fullname_label',
                   ),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: locCtrl,
-                  decoration: InputDecoration(
-                    labelText: language.translate(
-                      'network_store_location_label',
-                    ),
-                    hintText: language.translate('network_store_location_hint'),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: dirUserCtrl,
+                decoration: InputDecoration(
+                  labelText: language.translate(
+                    'network_director_username_label',
                   ),
                 ),
-                const SizedBox(height: 16),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: dirPassCtrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: language.translate(
+                    'network_director_password_label',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              StoreModulePicker(
+                initialIds: const [],
+                onChanged: (ids) {
+                  moduleIds
+                    ..clear()
+                    ..addAll(ids);
+                },
+              ),
+              const SizedBox(height: 20),
+              if (formError != null) ...[
                 Text(
-                  language.translate('network_director_section'),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                  language.translate(formError!),
+                  style: TextStyle(color: sheetContext.colors.accentRed),
                 ),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: dirNameCtrl,
-                  decoration: InputDecoration(
-                    labelText: language.translate(
-                      'network_director_fullname_label',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: dirUserCtrl,
-                  decoration: InputDecoration(
-                    labelText: language.translate(
-                      'network_director_username_label',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: dirPassCtrl,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: language.translate(
-                      'network_director_password_label',
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                StoreModulePicker(
-                  initialIds: const [],
-                  onChanged: (ids) {
-                    moduleIds
-                      ..clear()
-                      ..addAll(ids);
-                  },
-                ),
-                const SizedBox(height: 20),
-                ElevatedButton(
-                  onPressed: () async {
-                    if (nameCtrl.text.trim().isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            language.translate('network_create_name_required'),
-                          ),
-                        ),
-                      );
-                      return;
-                    }
-                    if (dirUserCtrl.text.trim().isNotEmpty &&
-                        dirPassCtrl.text.trim().length < 8) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            language.translate('network_err_short_password'),
-                          ),
-                        ),
-                      );
-                      return;
-                    }
-                    if (moduleIds.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            language.translate('modules_pick_required'),
-                          ),
-                        ),
-                      );
-                      return;
-                    }
-                    bloc.add(
-                      CreateStoreRequested(
-                        input: StoreCreateInput(
-                          name: nameCtrl.text.trim(),
-                          location: locCtrl.text.trim().isNotEmpty
-                              ? locCtrl.text.trim()
-                              : null,
-                          directorFullName: dirNameCtrl.text.trim().isNotEmpty
-                              ? dirNameCtrl.text.trim()
-                              : null,
-                          directorUsername: dirUserCtrl.text.trim().isNotEmpty
-                              ? dirUserCtrl.text.trim()
-                              : null,
-                          directorPassword: dirPassCtrl.text.trim().isNotEmpty
-                              ? dirPassCtrl.text.trim()
-                              : null,
-                          moduleIds: moduleIds.toList(),
-                        ),
-                      ),
-                    );
-                    if (sheetContext.mounted) {
-                      Navigator.of(sheetContext).pop();
-                    }
-                  },
-                  child: Text(language.translate('common_create')),
-                ),
               ],
-            ),
+              ElevatedButton(
+                onPressed: () async {
+                  if (nameCtrl.text.trim().isEmpty) {
+                    setState(() => formError = 'network_create_name_required');
+                    return;
+                  }
+                  if (dirUserCtrl.text.trim().isNotEmpty &&
+                      dirPassCtrl.text.trim().length < 8) {
+                    setState(() => formError = 'network_err_short_password');
+                    return;
+                  }
+                  if (moduleIds.isEmpty) {
+                    setState(() => formError = 'modules_pick_required');
+                    return;
+                  }
+                  bloc.add(
+                    CreateStoreRequested(
+                      input: StoreCreateInput(
+                        name: nameCtrl.text.trim(),
+                        location: locCtrl.text.trim().isNotEmpty
+                            ? locCtrl.text.trim()
+                            : null,
+                        directorFullName: dirNameCtrl.text.trim().isNotEmpty
+                            ? dirNameCtrl.text.trim()
+                            : null,
+                        directorUsername: dirUserCtrl.text.trim().isNotEmpty
+                            ? dirUserCtrl.text.trim()
+                            : null,
+                        directorPassword: dirPassCtrl.text.trim().isNotEmpty
+                            ? dirPassCtrl.text.trim()
+                            : null,
+                        moduleIds: moduleIds.toList(),
+                      ),
+                    ),
+                  );
+                  if (sheetContext.mounted) {
+                    Navigator.of(sheetContext).pop();
+                  }
+                },
+                child: Text(language.translate('common_create')),
+              ),
+            ],
           ),
         );
       },
@@ -1276,6 +1307,8 @@ class _NetworkViewState extends State<_NetworkView> {
     var isActive = store.isActive;
     final moduleIds = store.modules.map((item) => item.id).toList();
 
+    String? formError;
+
     LedgerBottomSheet.show(
       context: context,
       disposables: [nameCtrl, locCtrl],
@@ -1283,84 +1316,81 @@ class _NetworkViewState extends State<_NetworkView> {
       builder: (sheetContext, setSheetState) {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 8.0),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: InputDecoration(
-                    labelText: language.translate('network_store_name_label'),
-                  ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: InputDecoration(
+                  labelText: language.translate('network_store_name_label'),
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: locCtrl,
-                  decoration: InputDecoration(
-                    labelText: language.translate(
-                      'network_store_location_label',
-                    ),
-                  ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: locCtrl,
+                decoration: InputDecoration(
+                  labelText: language.translate('network_store_location_label'),
                 ),
-                const SizedBox(height: 16),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  value: isActive,
-                  title: Text(
-                    language.translate('network_store_status_active'),
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                  subtitle: Text(
-                    language.translate('network_store_status_hint'),
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  onChanged: (val) {
-                    setSheetState(() => isActive = val);
-                  },
+              ),
+              const SizedBox(height: 16),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                value: isActive,
+                title: Text(
+                  language.translate('network_store_status_active'),
+                  style: const TextStyle(fontWeight: FontWeight.w500),
                 ),
-                const SizedBox(height: 12),
-                StoreModulePicker(
-                  initialIds: moduleIds,
-                  onChanged: (ids) {
-                    moduleIds
-                      ..clear()
-                      ..addAll(ids);
-                  },
+                subtitle: Text(
+                  language.translate('network_store_status_hint'),
+                  style: const TextStyle(fontSize: 12),
                 ),
-                const SizedBox(height: 20),
-                ElevatedButton(
-                  onPressed: () async {
-                    if (nameCtrl.text.trim().isEmpty) return;
-                    if (moduleIds.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            language.translate('modules_pick_required'),
-                          ),
-                        ),
-                      );
-                      return;
-                    }
-                    bloc.add(
-                      UpdateStoreRequested(
-                        storeId: store.id,
-                        name: nameCtrl.text.trim(),
-                        location: locCtrl.text.trim().isNotEmpty
-                            ? locCtrl.text.trim()
-                            : null,
-                        isActive: isActive,
-                        moduleIds: moduleIds.toList(),
-                      ),
-                    );
-                    if (sheetContext.mounted) {
-                      Navigator.of(sheetContext).pop();
-                    }
-                  },
-                  child: Text(language.translate('common_save')),
+                onChanged: (val) {
+                  setSheetState(() => isActive = val);
+                },
+              ),
+              const SizedBox(height: 12),
+              StoreModulePicker(
+                initialIds: moduleIds,
+                onChanged: (ids) {
+                  moduleIds
+                    ..clear()
+                    ..addAll(ids);
+                },
+              ),
+              const SizedBox(height: 20),
+              if (formError != null) ...[
+                Text(
+                  language.translate(formError!),
+                  style: TextStyle(color: sheetContext.colors.accentRed),
                 ),
+                const SizedBox(height: 8),
               ],
-            ),
+              ElevatedButton(
+                onPressed: () async {
+                  if (nameCtrl.text.trim().isEmpty) return;
+                  if (moduleIds.isEmpty) {
+                    setSheetState(() => formError = 'modules_pick_required');
+                    return;
+                  }
+                  bloc.add(
+                    UpdateStoreRequested(
+                      storeId: store.id,
+                      name: nameCtrl.text.trim(),
+                      location: locCtrl.text.trim().isNotEmpty
+                          ? locCtrl.text.trim()
+                          : null,
+                      isActive: isActive,
+                      moduleIds: moduleIds.toList(),
+                    ),
+                  );
+                  if (sheetContext.mounted) {
+                    Navigator.of(sheetContext).pop();
+                  }
+                },
+                child: Text(language.translate('common_save')),
+              ),
+            ],
           ),
         );
       },
@@ -1375,6 +1405,8 @@ class _NetworkViewState extends State<_NetworkView> {
     final bloc = context.read<NetworkBloc>();
     final passCtrl = TextEditingController();
     final userCtrl = TextEditingController();
+
+    String? formError;
 
     LedgerBottomSheet.show(
       context: context,
@@ -1414,15 +1446,18 @@ class _NetworkViewState extends State<_NetworkView> {
                 ),
               ),
               const SizedBox(height: 20),
+              if (formError != null) ...[
+                Text(
+                  language.translate(formError!),
+                  style: TextStyle(color: sheetContext.colors.accentRed),
+                ),
+                const SizedBox(height: 8),
+              ],
               ElevatedButton(
                 onPressed: () async {
                   if (passCtrl.text.trim().length < 8) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          language.translate('network_err_short_password'),
-                        ),
-                      ),
+                    setSheetState(
+                      () => formError = 'network_err_short_password',
                     );
                     return;
                   }

@@ -10,7 +10,22 @@ import 'dashboard_state.dart';
 class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
   final FinanceRepository _repository;
   int _dataGeneration = 0;
+  int _actionMessageNonce = 0;
+  var _refreshingRates = false;
+  var _reconcilingOneC = false;
   final Map<DashboardSection, int> _sectionGenerations = {};
+
+  // Canonical TJS snapshots from the server so switching currencies
+  // (TJS -> USD -> EUR -> TJS) is lossless and never compounds division.
+  FinanceMetrics? _baseMetrics;
+  List<CashFlowPoint>? _baseHistory;
+  PnlReport? _basePnl;
+  BreakEvenAnalysis? _baseBreakEven;
+  AbcAnalysis? _baseAbc;
+  PlanFactReport? _basePlanFact;
+  AiInsightsReport? _baseAiInsights;
+
+  bool get hasStartedLoad => _dataGeneration > 0;
 
   DashboardBloc(this._repository) : super(DashboardLoading()) {
     on<LoadDashboardData>(_onLoadDashboardData);
@@ -22,12 +37,12 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     on<SetPlanFactPeriod>(_onSetPlanFactPeriod, transformer: restartable());
     on<ChangeCurrency>(_onChangeCurrency, transformer: restartable());
     on<ChangeAbcDimension>(_onChangeAbcDimension, transformer: restartable());
-    on<CreatePlanRequested>(_onCreatePlan);
-    on<CreateAccountRequested>(_onCreateAccount);
-    on<DeleteAccountRequested>(_onDeleteAccount);
-    on<ZeroOutAccountRequested>(_onZeroOutAccount);
+    on<CreatePlanRequested>(_onCreatePlan, transformer: sequential());
+    on<CreateAccountRequested>(_onCreateAccount, transformer: sequential());
+    on<DeleteAccountRequested>(_onDeleteAccount, transformer: sequential());
+    on<ZeroOutAccountRequested>(_onZeroOutAccount, transformer: sequential());
     on<RefreshRatesRequested>(_onRefreshRates);
-    on<SaveOneCLinkRequested>(_onSaveOneCLink);
+    on<SaveOneCLinkRequested>(_onSaveOneCLink, transformer: sequential());
     on<RefreshOneCReconcileRequested>(_onRefreshOneCReconcile);
   }
 
@@ -40,6 +55,19 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         ? state as DashboardLoaded
         : null;
 
+    if (event.clearCache) {
+      _baseMetrics = null;
+      _baseHistory = null;
+      _basePnl = null;
+      _baseBreakEven = null;
+      _baseAbc = null;
+      _basePlanFact = null;
+      _baseAiInsights = null;
+      for (final section in DashboardSection.values) {
+        _sectionGenerations[section] = (_sectionGenerations[section] ?? 0) + 1;
+      }
+    }
+
     if (event.clearCache || currentLoaded == null) {
       emit(DashboardLoading());
     }
@@ -50,6 +78,9 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       );
       if (generation != _dataGeneration) return;
 
+      _baseMetrics = overview.metrics;
+      _baseHistory = overview.history;
+
       // Merge into the latest state so a section that finished during this
       // request is not overwritten by the stale snapshot.
       final base = event.clearCache
@@ -58,8 +89,13 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
                 ? state as DashboardLoaded
                 : currentLoaded);
       final currency = base?.currency ?? 'TJS';
-      final convertedMetrics = _convertMetricsWithFactor(overview.metrics, 1.0);
-      final convertedHistory = _convertHistoryWithFactor(overview.history, 1.0);
+      final factor = base != null ? _rateFactor(base) : 1.0;
+      final convertedMetrics = factor == 1.0
+          ? overview.metrics
+          : _convertMetricsWithFactor(overview.metrics, factor);
+      final convertedHistory = factor == 1.0
+          ? overview.history
+          : _convertHistoryWithFactor(overview.history, factor);
 
       if (base != null) {
         emit(
@@ -68,6 +104,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
             history: convertedHistory,
             currency: currency,
             clearOverviewError: true,
+            clearActionMessage: true,
           ),
         );
       } else {
@@ -103,8 +140,8 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     final current = state as DashboardLoaded;
 
     if (!event.forceRefresh &&
-        !_sectionLoading(current, event.section) &&
-        _sectionHasData(current, event.section)) {
+        (_sectionLoading(current, event.section) ||
+            _sectionHasData(current, event.section))) {
       return;
     }
 
@@ -166,9 +203,9 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       }
 
       if (generation != _sectionGenerations[event.section]) return;
-      final latest = state is DashboardLoaded
-          ? state as DashboardLoaded
-          : current;
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
+      _storeBaseSectionResult(event.section, result);
       final updated = _withSectionResult(latest, event.section, result);
       final finishLoading = Set<DashboardSection>.from(updated.loadingSections)
         ..remove(event.section);
@@ -285,20 +322,33 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       var i = 0;
       var next = latest;
       if (reload.contains(DashboardSection.pnl)) {
-        next = next.copyWith(pnl: results[i++] as PnlReport);
+        final pnl = results[i++] as PnlReport;
+        _basePnl = pnl;
+        next = _applySectionCurrency(
+          next.copyWith(pnl: pnl),
+          DashboardSection.pnl,
+        );
       }
       if (reload.contains(DashboardSection.breakEven)) {
-        next = next.copyWith(breakEven: results[i++] as BreakEvenAnalysis);
+        final breakEven = results[i++] as BreakEvenAnalysis;
+        _baseBreakEven = breakEven;
+        next = _applySectionCurrency(
+          next.copyWith(breakEven: breakEven),
+          DashboardSection.breakEven,
+        );
       }
       if (reload.contains(DashboardSection.abc)) {
-        next = next.copyWith(abc: results[i++] as AbcAnalysis);
+        final abc = results[i++] as AbcAnalysis;
+        _baseAbc = abc;
+        next = _applySectionCurrency(
+          next.copyWith(abc: abc),
+          DashboardSection.abc,
+        );
       }
       emit(
-        _applyLoadedCurrency(
-          next.copyWith(
-            loadingSections: Set<DashboardSection>.from(latest.loadingSections)
-              ..removeAll(reload),
-          ),
+        next.copyWith(
+          loadingSections: Set<DashboardSection>.from(latest.loadingSections)
+            ..removeAll(reload),
         ),
       );
     } catch (e) {
@@ -334,6 +384,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     try {
       final report = await _repository.getPlanFactReport(period: event.period);
       if (state is! DashboardLoaded) return;
+      _basePlanFact = report;
       final latest = state as DashboardLoaded;
       emit(
         _applySectionCurrency(
@@ -372,111 +423,75 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     final current = state as DashboardLoaded;
     if (current.currency == event.currency) return;
 
-    if (event.currency == 'TJS') {
-      emit(current.copyWith(currency: 'TJS', clearOverviewError: true));
-      add(const LoadDashboardData());
-      return;
-    }
-
     ExchangeRatesReport? rates = current.rates;
-    if (rates == null) {
-      try {
-        rates = await _repository.getExchangeRates();
-      } catch (e) {
-        emit(current.copyWith(overviewError: 'error_load_failed'));
+    double factor = 1.0;
+
+    if (event.currency != 'TJS') {
+      if (rates == null) {
+        try {
+          rates = await _repository.getExchangeRates();
+        } catch (e) {
+          if (state is! DashboardLoaded) return;
+          final latest = state as DashboardLoaded;
+          emit(latest.copyWith(overviewError: ErrorKeys.loadFailed));
+          return;
+        }
+      }
+
+      final rateRow = rates.rates.firstWhere(
+        (r) => r.code == event.currency,
+        orElse: () => RateRow(code: '', rate: 0, rateDate: DateTime(2000)),
+      );
+
+      if (rateRow.rate <= 0) {
+        if (state is! DashboardLoaded) return;
+        final latest = state as DashboardLoaded;
+        emit(latest.copyWith(overviewError: ErrorKeys.loadFailed));
         return;
       }
+
+      factor = 1.0 / rateRow.rate;
     }
 
-    final rateRow = rates.rates.firstWhere(
-      (r) => r.code == event.currency,
-      orElse: () => RateRow(code: '', rate: 0, rateDate: DateTime(2000)),
-    );
-
-    if (rateRow.rate <= 0) {
-      emit(current.copyWith(overviewError: 'error_load_failed'));
-      return;
-    }
-
-    final factor = 1.0 / rateRow.rate;
-    final latest = state is DashboardLoaded
-        ? state as DashboardLoaded
-        : current;
+    if (state is! DashboardLoaded) return;
+    final latest = state as DashboardLoaded;
     if (latest.currency == event.currency) return;
 
-    final convertedMetrics = _convertMetricsWithFactor(latest.metrics, factor);
-    final convertedHistory = _convertHistoryWithFactor(latest.history, factor);
-    final convertedPnl = latest.pnl != null
-        ? PnlReport(
-            income: latest.pnl!.income
-                .map(
-                  (r) => PnlRow(
-                    category: r.category,
-                    amount: r.amount * factor,
-                    share: r.share,
-                  ),
-                )
-                .toList(),
-            expense: latest.pnl!.expense
-                .map(
-                  (r) => PnlRow(
-                    category: r.category,
-                    amount: r.amount * factor,
-                    share: r.share,
-                  ),
-                )
-                .toList(),
-            totalIncome: latest.pnl!.totalIncome * factor,
-            totalExpense: latest.pnl!.totalExpense * factor,
-            profit: latest.pnl!.profit * factor,
-          )
-        : null;
-    final convertedBreakEven = latest.breakEven != null
-        ? BreakEvenAnalysis(
-            revenue: latest.breakEven!.revenue * factor,
-            fixedCosts: latest.breakEven!.fixedCosts * factor,
-            variableCosts: latest.breakEven!.variableCosts * factor,
-            variableRatio: latest.breakEven!.variableRatio,
-            breakEvenRevenue: latest.breakEven!.breakEvenRevenue * factor,
-            marginOfSafety: latest.breakEven!.marginOfSafety,
-          )
-        : null;
-    final convertedAbc = latest.abc != null
-        ? AbcAnalysis(
-            dimension: latest.abc!.dimension,
-            rows: latest.abc!.rows
-                .map(
-                  (r) => AbcRow(
-                    name: r.name,
-                    turnover: r.turnover * factor,
-                    share: r.share,
-                    cumulative: r.cumulative,
-                    abcClass: r.abcClass,
-                  ),
-                )
-                .toList(),
-            total: latest.abc!.total * factor,
-          )
-        : null;
-    final convertedPlanFact = latest.planFact != null
-        ? PlanFactReport(
-            period: latest.planFact!.period,
-            rows: latest.planFact!.rows
-                .map(
-                  (r) => PlanFactRow(
-                    category: r.category,
-                    type: r.type,
-                    planned: r.planned * factor,
-                    fact: r.fact * factor,
-                    deviation: r.deviation * factor,
-                    completion: r.completion,
-                  ),
-                )
-                .toList(),
-            totalPlanned: latest.planFact!.totalPlanned * factor,
-            totalFact: latest.planFact!.totalFact * factor,
-          )
-        : null;
+    final baseMetrics = _baseMetrics ?? latest.metrics;
+    final baseHistory = _baseHistory ?? latest.history;
+    final basePnl = _basePnl ?? latest.pnl;
+    final baseBreakEven = _baseBreakEven ?? latest.breakEven;
+    final baseAbc = _baseAbc ?? latest.abc;
+    final basePlanFact = _basePlanFact ?? latest.planFact;
+    final baseAi = _baseAiInsights ?? latest.aiInsights;
+
+    final convertedMetrics = factor == 1.0
+        ? baseMetrics
+        : _convertMetricsWithFactor(baseMetrics, factor);
+    final convertedHistory = factor == 1.0
+        ? baseHistory
+        : _convertHistoryWithFactor(baseHistory, factor);
+    final convertedPnl = basePnl == null
+        ? null
+        : (factor == 1.0 ? basePnl : _convertPnlWithFactor(basePnl, factor));
+    final convertedBreakEven = baseBreakEven == null
+        ? null
+        : (factor == 1.0
+              ? baseBreakEven
+              : _convertBreakEvenWithFactor(baseBreakEven, factor));
+    final convertedAbc = baseAbc == null
+        ? null
+        : (factor == 1.0 ? baseAbc : _convertAbcWithFactor(baseAbc, factor));
+    final convertedPlanFact = basePlanFact == null
+        ? null
+        : (factor == 1.0
+              ? basePlanFact
+              : _convertPlanFactWithFactor(basePlanFact, factor));
+    final convertedAi = baseAi == null
+        ? null
+        : (factor == 1.0
+              ? baseAi
+              : _convertAiInsightsWithFactor(baseAi, factor));
 
     emit(
       latest.copyWith(
@@ -488,6 +503,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         breakEven: convertedBreakEven,
         abc: convertedAbc,
         planFact: convertedPlanFact,
+        aiInsights: convertedAi,
         clearOverviewError: true,
       ),
     );
@@ -527,6 +543,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         dateTo: current.reportDateTo,
       );
       if (state is! DashboardLoaded) return;
+      _baseAbc = abc;
       final latest = state as DashboardLoaded;
       emit(
         _applySectionCurrency(
@@ -562,7 +579,7 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     Emitter<DashboardState> emit,
   ) async {
     if (state is! DashboardLoaded) return;
-    final current = state as DashboardLoaded;
+    final initialPeriod = (state as DashboardLoaded).planPeriod;
     try {
       await _repository.createPlan(
         period: event.period,
@@ -571,18 +588,28 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         plannedAmount: event.plannedAmount,
       );
       final refreshed = await _repository.getPlanFactReport(
-        period: current.planPeriod ?? event.period,
+        period: initialPeriod ?? event.period,
       );
+      if (state is! DashboardLoaded) return;
+      _basePlanFact = refreshed;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
-          planFact: refreshed,
-          actionMessage: 'dashboard_plan_created',
+        _applySectionCurrency(
+          latest.copyWith(
+            planFact: refreshed,
+            actionMessage: 'dashboard_plan_created',
+            actionMessageNonce: ++_actionMessageNonce,
+          ),
+          DashboardSection.planFact,
         ),
       );
     } catch (e) {
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     }
@@ -593,7 +620,6 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     Emitter<DashboardState> emit,
   ) async {
     if (state is! DashboardLoaded) return;
-    final current = state as DashboardLoaded;
     try {
       await _repository.createAccount(
         name: event.name,
@@ -603,16 +629,22 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         balance: event.balance,
       );
       final refreshed = await _repository.getBankAccounts();
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           bankAccounts: refreshed,
           actionMessage: 'dashboard_account_created',
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     } catch (e) {
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     }
@@ -623,20 +655,25 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     Emitter<DashboardState> emit,
   ) async {
     if (state is! DashboardLoaded) return;
-    final current = state as DashboardLoaded;
     try {
       await _repository.deleteAccount(event.id);
       final refreshed = await _repository.getBankAccounts();
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           bankAccounts: refreshed,
           actionMessage: 'dashboard_account_deleted',
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     } catch (e) {
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     }
@@ -647,20 +684,25 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     Emitter<DashboardState> emit,
   ) async {
     if (state is! DashboardLoaded) return;
-    final current = state as DashboardLoaded;
     try {
       await _repository.zeroOutAccount(event.id);
       final refreshed = await _repository.getBankAccounts();
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           bankAccounts: refreshed,
           actionMessage: 'dashboard_account_zeroed',
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     } catch (e) {
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     }
@@ -670,18 +712,25 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     RefreshRatesRequested event,
     Emitter<DashboardState> emit,
   ) async {
-    if (state is! DashboardLoaded) return;
-    final current = state as DashboardLoaded;
+    if (state is! DashboardLoaded || _refreshingRates) return;
+    _refreshingRates = true;
     try {
       await _repository.refreshRates();
       final rates = await _repository.getExchangeRates();
-      emit(current.copyWith(rates: rates));
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
+      emit(latest.copyWith(rates: rates));
     } catch (e) {
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.loadFailed),
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
+    } finally {
+      _refreshingRates = false;
     }
   }
 
@@ -690,7 +739,6 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     Emitter<DashboardState> emit,
   ) async {
     if (state is! DashboardLoaded) return;
-    final current = state as DashboardLoaded;
     try {
       await _repository.saveOneCLink(
         OneCLinkInput(
@@ -703,17 +751,23 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
         _repository.getOneCReconcile(forceRefresh: true),
         _repository.getOneCTargets(forceRefresh: true),
       ]);
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           onec: refreshed[0] as OneCReconcileReport,
           onecTargets: refreshed[1] as List<OneCTarget>,
           actionMessage: 'dashboard_onec_link_saved',
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     } catch (e) {
+      if (state is! DashboardLoaded) return;
+      final latest = state as DashboardLoaded;
       emit(
-        current.copyWith(
+        latest.copyWith(
           actionMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
     }
@@ -723,7 +777,8 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
     RefreshOneCReconcileRequested event,
     Emitter<DashboardState> emit,
   ) async {
-    if (state is! DashboardLoaded) return;
+    if (state is! DashboardLoaded || _reconcilingOneC) return;
+    _reconcilingOneC = true;
     final current = state as DashboardLoaded;
     emit(
       current.copyWith(
@@ -754,8 +809,30 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
           loadingSections: Set<DashboardSection>.from(latest.loadingSections)
             ..remove(DashboardSection.onec),
           actionMessage: userFacingError(e, fallback: ErrorKeys.loadFailed),
+          actionMessageNonce: ++_actionMessageNonce,
         ),
       );
+    } finally {
+      _reconcilingOneC = false;
+    }
+  }
+
+  void _storeBaseSectionResult(DashboardSection section, Object? result) {
+    switch (section) {
+      case DashboardSection.pnl:
+        _basePnl = result as PnlReport;
+      case DashboardSection.planFact:
+        _basePlanFact = result as PlanFactReport;
+      case DashboardSection.breakEven:
+        _baseBreakEven = result as BreakEvenAnalysis;
+      case DashboardSection.abc:
+        _baseAbc = result as AbcAnalysis;
+      case DashboardSection.aiInsights:
+        _baseAiInsights = result as AiInsightsReport;
+      case DashboardSection.accountsRates:
+      case DashboardSection.clients:
+      case DashboardSection.onec:
+        break;
     }
   }
 
@@ -806,22 +883,24 @@ class DashboardBloc extends Bloc<DashboardEvent, DashboardState> {
       DashboardSection.planFact when state.planFact != null => state.copyWith(
         planFact: _convertPlanFactWithFactor(state.planFact!, factor),
       ),
+      DashboardSection.aiInsights when state.aiInsights != null =>
+        state.copyWith(
+          aiInsights: _convertAiInsightsWithFactor(state.aiInsights!, factor),
+        ),
       _ => state,
     };
   }
 
-  DashboardLoaded _applyLoadedCurrency(DashboardLoaded state) {
-    final factor = _rateFactor(state);
-    if (factor == 1) return state;
-    return state.copyWith(
-      pnl: state.pnl == null ? null : _convertPnlWithFactor(state.pnl!, factor),
-      breakEven: state.breakEven == null
-          ? null
-          : _convertBreakEvenWithFactor(state.breakEven!, factor),
-      abc: state.abc == null ? null : _convertAbcWithFactor(state.abc!, factor),
-      planFact: state.planFact == null
-          ? null
-          : _convertPlanFactWithFactor(state.planFact!, factor),
+  AiInsightsReport _convertAiInsightsWithFactor(
+    AiInsightsReport report,
+    double factor,
+  ) {
+    return AiInsightsReport(
+      revenue: report.revenue * factor,
+      expenses: report.expenses * factor,
+      balance: report.balance * factor,
+      forecast: report.forecast,
+      recommendations: report.recommendations,
     );
   }
 

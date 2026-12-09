@@ -9,10 +9,12 @@ abstract class CashEvent extends Equatable {
 }
 
 class LoadCashData extends CashEvent {
-  const LoadCashData();
+  final bool resetFilters;
+
+  const LoadCashData({this.resetFilters = false});
 
   @override
-  List<Object?> get props => const [];
+  List<Object?> get props => [resetFilters];
 }
 
 class AddTransactionRequested extends CashEvent {

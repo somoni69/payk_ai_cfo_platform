@@ -45,9 +45,11 @@ class BankLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
     return Image.asset(
       _logoAssets[logo]!,
       height: height,
+      cacheHeight: (height * dpr).ceil().clamp(1, 256),
       fit: BoxFit.contain,
       filterQuality: FilterQuality.medium,
     );

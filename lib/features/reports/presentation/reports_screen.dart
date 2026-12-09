@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../../../core/network/user_facing_error.dart';
 import '../../../core/platform/temp_file_cleanup.dart';
 
 import '../../../core/observability/app_error_reporter.dart';
@@ -57,6 +58,7 @@ class _ReportsViewState extends State<ReportsView> {
   bool _exporting = false;
 
   static const _managementRoles = {
+    UserRole.owner,
     UserRole.director,
     UserRole.manager,
     UserRole.accountant,
@@ -65,7 +67,8 @@ class _ReportsViewState extends State<ReportsView> {
   @override
   void initState() {
     super.initState();
-    _loadBranches();
+    // Only management roles see the branch filter: don't fetch it otherwise.
+    if (_isManagement) _loadBranches();
   }
 
   Future<void> _loadBranches() async {
@@ -97,7 +100,7 @@ class _ReportsViewState extends State<ReportsView> {
   bool get _canDelete {
     final role = _role;
     return role != null &&
-        role == UserRole.director &&
+        (role == UserRole.director || role == UserRole.owner) &&
         role.canDelete(AppCapability.reports);
   }
 
@@ -112,6 +115,19 @@ class _ReportsViewState extends State<ReportsView> {
     final m = d.month.toString().padLeft(2, '0');
     final day = d.day.toString().padLeft(2, '0');
     return '$y-$m-$day';
+  }
+
+  /// Pull-to-refresh: waits (bounded) for the reload to settle.
+  Future<void> _refreshReports() async {
+    final bloc = context.read<ReportsBloc>();
+    _reload();
+    try {
+      await bloc.stream
+          .firstWhere((s) => s is ReportsLoaded || s is ReportsError)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      // Timeout / closed bloc: stop the indicator.
+    }
   }
 
   void _reload({bool force = true}) {
@@ -130,7 +146,7 @@ class _ReportsViewState extends State<ReportsView> {
       firstDate: DateTime(2020),
       lastDate: DateTime.now().add(const Duration(days: 1)),
     );
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
     setState(() {
       if (isFrom) {
         _dateFrom = picked;
@@ -154,16 +170,18 @@ class _ReportsViewState extends State<ReportsView> {
       final dateStr = _fmtDate(report.reportDate);
       final file = File('${dir.path}/report_$dateStr.$format');
       await file.writeAsBytes(bytes, flush: true);
+      scheduleTempFileDeletion(file);
+      if (!mounted) return;
       await SharePlus.instance.share(
         ShareParams(
           files: [XFile(file.path)],
+          sharePositionOrigin: shareOriginFromContext(context),
           subject: locale.translate(
             'reports_export_subject',
             params: {'date': dateStr},
           ),
         ),
       );
-      scheduleTempFileDeletion(file);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(locale.translate('reports_export_ok'))),
@@ -171,7 +189,13 @@ class _ReportsViewState extends State<ReportsView> {
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(locale.translateMessage(e.toString()))),
+        SnackBar(
+          content: Text(
+            locale.translateMessage(
+              userFacingError(e, fallback: ErrorKeys.loadFailed),
+            ),
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -252,296 +276,288 @@ class _ReportsViewState extends State<ReportsView> {
     bool hasInvoices = editing?.hasInvoices ?? false;
     String? formError;
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: locale.translate(
-          editing == null ? 'reports_modal_new' : 'reports_modal_edit',
-        ),
-        builder: (context, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (formError != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: colors.accentRed.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: colors.accentRed.withValues(alpha: 0.4),
-                    ),
-                  ),
-                  child: Text(
-                    formError!,
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.accentRed,
-                    ),
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [
+        totalCtrl,
+        cashCtrl,
+        cashlessCtrl,
+        returnsCountCtrl,
+        returnsAmountCtrl,
+        productsCtrl,
+        noteCtrl,
+      ],
+      title: locale.translate(
+        editing == null ? 'reports_modal_new' : 'reports_modal_edit',
+      ),
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (formError != null) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: colors.accentRed.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: colors.accentRed.withValues(alpha: 0.4),
                   ),
                 ),
-                const SizedBox(height: 12),
-              ],
-              if (_isManagement && editing == null) ...[
-                Text(
-                  locale.translate('reports_field_branch'),
+                child: Text(
+                  formError!,
                   style: textStyles.captionSans.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: colors.textSecondary,
+                    color: colors.accentRed,
                   ),
                 ),
-                const SizedBox(height: 6),
-                if (branchItems.isEmpty)
-                  Text(
-                    locale.translate('reports_no_branches'),
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.accentAmber,
-                    ),
-                  )
-                else
-                  ExpansibleWidget<int>.selection(
-                    cardPadding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 0,
-                    ),
-                    tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                    title: Text(
-                      branchItems
-                          .firstWhere(
-                            (e) => e.key == selectedBranchId,
-                            orElse: () => branchItems.first,
-                          )
-                          .value,
-                      style: textStyles.bodySans.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    items: branchItems.map((e) => e.key).toList(),
-                    selectedValue: selectedBranchId,
-                    itemLabelBuilder: (id) => branchItems
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_isManagement && editing == null) ...[
+              Text(
+                locale.translate('reports_field_branch'),
+                style: textStyles.captionSans.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: colors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (branchItems.isEmpty)
+                Text(
+                  locale.translate('reports_no_branches'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.accentAmber,
+                  ),
+                )
+              else
+                ExpansibleWidget<int>.selection(
+                  cardPadding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 0,
+                  ),
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                  title: Text(
+                    branchItems
                         .firstWhere(
-                          (e) => e.key == id,
-                          orElse: () => MapEntry(id, '#$id'),
+                          (e) => e.key == selectedBranchId,
+                          orElse: () => branchItems.first,
                         )
                         .value,
-                    onSelected: (val) {
-                      setSheetState(() => selectedBranchId = val);
-                    },
-                  ),
-                const SizedBox(height: 14),
-              ],
-              InkWell(
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: reportDate,
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime.now().add(const Duration(days: 1)),
-                  );
-                  if (picked != null) {
-                    setSheetState(() => reportDate = picked);
-                  }
-                },
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: locale.translate('reports_field_date'),
-                    suffixIcon: const Icon(TablerIcons.calendar, size: 18),
-                  ),
-                  child: Text(
-                    formatLocalizedDateTime(
-                      context,
-                      reportDate,
-                      style: LocalizedDateTimeStyle.date,
+                    style: textStyles.bodySans.copyWith(
+                      fontWeight: FontWeight.w500,
                     ),
-                    style: textStyles.bodySans,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
+                  items: branchItems.map((e) => e.key).toList(),
+                  selectedValue: selectedBranchId,
+                  itemLabelBuilder: (id) => branchItems
+                      .firstWhere(
+                        (e) => e.key == id,
+                        orElse: () => MapEntry(id, '#$id'),
+                      )
+                      .value,
+                  onSelected: (val) {
+                    setSheetState(() => selectedBranchId = val);
+                  },
                 ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: totalCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                style: textStyles.bodySans,
+              const SizedBox(height: 14),
+            ],
+            InkWell(
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: reportDate,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime.now().add(const Duration(days: 1)),
+                );
+                if (picked != null && context.mounted) {
+                  setSheetState(() => reportDate = picked);
+                }
+              },
+              child: InputDecorator(
                 decoration: InputDecoration(
-                  labelText: locale.translate('reports_field_total_sales'),
+                  labelText: locale.translate('reports_field_date'),
+                  suffixIcon: const Icon(TablerIcons.calendar, size: 18),
                 ),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: cashCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      style: textStyles.bodySans,
-                      decoration: InputDecoration(
-                        labelText: locale.translate('reports_field_cash'),
-                      ),
-                    ),
+                child: Text(
+                  formatLocalizedDateTime(
+                    context,
+                    reportDate,
+                    style: LocalizedDateTimeStyle.date,
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: cashlessCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      style: textStyles.bodySans,
-                      decoration: InputDecoration(
-                        labelText: locale.translate('reports_field_cashless'),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: returnsCountCtrl,
-                      keyboardType: TextInputType.number,
-                      style: textStyles.bodySans,
-                      decoration: InputDecoration(
-                        labelText: locale.translate(
-                          'reports_field_returns_count',
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: returnsAmountCtrl,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
-                      ),
-                      style: textStyles.bodySans,
-                      decoration: InputDecoration(
-                        labelText: locale.translate(
-                          'reports_field_returns_amount',
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  locale.translate('reports_field_invoices'),
                   style: textStyles.bodySans,
                 ),
-                value: hasInvoices,
-                activeTrackColor: colors.brand,
-                onChanged: (v) => setSheetState(() => hasInvoices = v),
-              ),
-              TextField(
-                controller: productsCtrl,
-                style: textStyles.bodySans,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: locale.translate('reports_field_products'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: noteCtrl,
-                style: textStyles.bodySans,
-                maxLines: 2,
-                decoration: InputDecoration(
-                  labelText: locale.translate('reports_field_note'),
-                ),
-              ),
-            ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              final total =
-                  parseLocalizedNumber(context, totalCtrl.text.trim()) ?? 0;
-              final cash =
-                  parseLocalizedNumber(context, cashCtrl.text.trim()) ?? 0;
-              final cashless =
-                  parseLocalizedNumber(context, cashlessCtrl.text.trim()) ?? 0;
-              final returnsAmount =
-                  parseLocalizedNumber(
-                    context,
-                    returnsAmountCtrl.text.trim(),
-                  ) ??
-                  0;
-              final returnsCount =
-                  int.tryParse(returnsCountCtrl.text.trim()) ?? 0;
-
-              if (_isManagement &&
-                  editing == null &&
-                  (selectedBranchId == null || selectedBranchId! <= 0)) {
-                setSheetState(() {
-                  formError = locale.translate('reports_error_branch');
-                });
-                return;
-              }
-
-              // Backend requires cash + cashless == total_sales
-              if ((cash + cashless - total).abs() > 0.009) {
-                setSheetState(() {
-                  formError = locale.translate('reports_error_sum_mismatch');
-                });
-                return;
-              }
-
-              final input = DailyReportInput(
-                branchId: editing == null ? selectedBranchId : null,
-                reportDate: reportDate,
-                totalSales: total,
-                cashAmount: cash,
-                cashlessAmount: cashless,
-                returnsCount: returnsCount < 0 ? 0 : returnsCount,
-                returnsAmount: returnsAmount,
-                hasInvoices: hasInvoices,
-                productsSold: productsCtrl.text.trim().isEmpty
-                    ? null
-                    : productsCtrl.text.trim(),
-                note: noteCtrl.text.trim().isEmpty
-                    ? null
-                    : noteCtrl.text.trim(),
-              );
-
-              final bloc = this.context.read<ReportsBloc>();
-              if (editing != null) {
-                bloc.add(
-                  UpdateDailyReportRequested(id: editing.id, input: input),
-                );
-              } else {
-                bloc.add(CreateDailyReportRequested(input));
-              }
-              Navigator.pop(context);
-            },
-            child: Text(
-              locale.translate(
-                editing == null ? 'common_create' : 'common_save',
               ),
             ),
-          );
-        },
-      );
-    } finally {
-      totalCtrl.dispose();
-      cashCtrl.dispose();
-      cashlessCtrl.dispose();
-      returnsCountCtrl.dispose();
-      returnsAmountCtrl.dispose();
-      productsCtrl.dispose();
-      noteCtrl.dispose();
-    }
+            const SizedBox(height: 12),
+            TextField(
+              controller: totalCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('reports_field_total_sales'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: cashCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    style: textStyles.bodySans,
+                    decoration: InputDecoration(
+                      labelText: locale.translate('reports_field_cash'),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: cashlessCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    style: textStyles.bodySans,
+                    decoration: InputDecoration(
+                      labelText: locale.translate('reports_field_cashless'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: returnsCountCtrl,
+                    keyboardType: TextInputType.number,
+                    style: textStyles.bodySans,
+                    decoration: InputDecoration(
+                      labelText: locale.translate(
+                        'reports_field_returns_count',
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: returnsAmountCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    style: textStyles.bodySans,
+                    decoration: InputDecoration(
+                      labelText: locale.translate(
+                        'reports_field_returns_amount',
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                locale.translate('reports_field_invoices'),
+                style: textStyles.bodySans,
+              ),
+              value: hasInvoices,
+              activeTrackColor: colors.brand,
+              onChanged: (v) => setSheetState(() => hasInvoices = v),
+            ),
+            TextField(
+              controller: productsCtrl,
+              style: textStyles.bodySans,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: locale.translate('reports_field_products'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: noteCtrl,
+              style: textStyles.bodySans,
+              maxLines: 2,
+              decoration: InputDecoration(
+                labelText: locale.translate('reports_field_note'),
+              ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            final total =
+                parseLocalizedNumber(context, totalCtrl.text.trim()) ?? 0;
+            final cash =
+                parseLocalizedNumber(context, cashCtrl.text.trim()) ?? 0;
+            final cashless =
+                parseLocalizedNumber(context, cashlessCtrl.text.trim()) ?? 0;
+            final returnsAmount =
+                parseLocalizedNumber(context, returnsAmountCtrl.text.trim()) ??
+                0;
+            final returnsCount =
+                int.tryParse(returnsCountCtrl.text.trim()) ?? 0;
+
+            if (_isManagement &&
+                editing == null &&
+                (selectedBranchId == null || selectedBranchId! <= 0)) {
+              setSheetState(() {
+                formError = locale.translate('reports_error_branch');
+              });
+              return;
+            }
+
+            // Backend requires cash + cashless == total_sales
+            if ((cash + cashless - total).abs() > 0.009) {
+              setSheetState(() {
+                formError = locale.translate('reports_error_sum_mismatch');
+              });
+              return;
+            }
+
+            final input = DailyReportInput(
+              branchId: editing == null ? selectedBranchId : null,
+              reportDate: reportDate,
+              totalSales: total,
+              cashAmount: cash,
+              cashlessAmount: cashless,
+              returnsCount: returnsCount < 0 ? 0 : returnsCount,
+              returnsAmount: returnsAmount,
+              hasInvoices: hasInvoices,
+              productsSold: productsCtrl.text.trim().isEmpty
+                  ? null
+                  : productsCtrl.text.trim(),
+              note: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+            );
+
+            final bloc = this.context.read<ReportsBloc>();
+            if (editing != null) {
+              bloc.add(
+                UpdateDailyReportRequested(id: editing.id, input: input),
+              );
+            } else {
+              bloc.add(CreateDailyReportRequested(input));
+            }
+            Navigator.pop(context);
+          },
+          child: Text(
+            locale.translate(editing == null ? 'common_create' : 'common_save'),
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -578,9 +594,15 @@ class _ReportsViewState extends State<ReportsView> {
         ),
       ),
       body: BlocConsumer<ReportsBloc, ReportsState>(
+        // Only newly set action messages (not every rebuild of the list).
         listenWhen: (prev, next) {
           if (next is! ReportsLoaded) return false;
-          return next.actionError != null || next.actionSuccess != null;
+          if (next.actionError == null && next.actionSuccess == null) {
+            return false;
+          }
+          return prev is! ReportsLoaded ||
+              prev.actionError != next.actionError ||
+              prev.actionSuccess != next.actionSuccess;
         },
         listener: (context, state) {
           if (state is! ReportsLoaded) return;
@@ -621,468 +643,450 @@ class _ReportsViewState extends State<ReportsView> {
           }
           if (state is! ReportsLoaded) return const SizedBox();
 
-          return RefreshIndicator(
-            onRefresh: () async => _reload(),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
-              children: [
-                if (_isManagement) ...[
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+          final header = <Widget>[
+            if (_isManagement) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: colors.border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_branches.isNotEmpty)
+                      ExpansibleWidget<int?>.selection(
+                        cardPadding: EdgeInsets.zero,
+                        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+                        title: Text(
+                          _filterBranchId == null
+                              ? locale.translate('reports_all_branches')
+                              : (_branches
+                                        .where(
+                                          (b) =>
+                                              int.tryParse(b.id) ==
+                                              _filterBranchId,
+                                        )
+                                        .map((b) => b.name)
+                                        .firstOrNull ??
+                                    locale.translate('reports_all_branches')),
+                          style: textStyles.bodySans.copyWith(
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        items: [
+                          null,
+                          ..._branches
+                              .map((b) => int.tryParse(b.id))
+                              .whereType<int>(),
+                        ],
+                        selectedValue: _filterBranchId,
+                        itemLabelBuilder: (id) {
+                          if (id == null) {
+                            return locale.translate('reports_all_branches');
+                          }
+                          return _branches
+                                  .where((b) => int.tryParse(b.id) == id)
+                                  .map((b) => b.name)
+                                  .firstOrNull ??
+                              '#$id';
+                        },
+                        onSelected: (val) {
+                          setState(() => _filterBranchId = val);
+                          _reload();
+                        },
+                      ),
+                    const SizedBox(height: 8),
+                    Row(
                       children: [
-                        if (_branches.isNotEmpty)
-                          ExpansibleWidget<int?>.selection(
-                            cardPadding: EdgeInsets.zero,
-                            tilePadding: const EdgeInsets.symmetric(
-                              horizontal: 4,
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _pickDate(isFrom: true),
+                            icon: const Icon(TablerIcons.calendar, size: 16),
+                            label: Text(
+                              _dateFrom == null
+                                  ? locale.translate('reports_date_from')
+                                  : formatLocalizedDateTime(
+                                      context,
+                                      _dateFrom!,
+                                      style: LocalizedDateTimeStyle.date,
+                                    ),
+                              style: textStyles.captionSans,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            title: Text(
-                              _filterBranchId == null
-                                  ? locale.translate('reports_all_branches')
-                                  : (_branches
-                                            .where(
-                                              (b) =>
-                                                  int.tryParse(b.id) ==
-                                                  _filterBranchId,
-                                            )
-                                            .map((b) => b.name)
-                                            .firstOrNull ??
-                                        locale.translate(
-                                          'reports_all_branches',
-                                        )),
-                              style: textStyles.bodySans.copyWith(
-                                fontWeight: FontWeight.w500,
-                              ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () => _pickDate(isFrom: false),
+                            icon: const Icon(TablerIcons.calendar, size: 16),
+                            label: Text(
+                              _dateTo == null
+                                  ? locale.translate('reports_date_to')
+                                  : formatLocalizedDateTime(
+                                      context,
+                                      _dateTo!,
+                                      style: LocalizedDateTimeStyle.date,
+                                    ),
+                              style: textStyles.captionSans,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            items: [
-                              null,
-                              ..._branches
-                                  .map((b) => int.tryParse(b.id))
-                                  .whereType<int>(),
-                            ],
-                            selectedValue: _filterBranchId,
-                            itemLabelBuilder: (id) {
-                              if (id == null) {
-                                return locale.translate('reports_all_branches');
-                              }
-                              return _branches
-                                      .where((b) => int.tryParse(b.id) == id)
-                                      .map((b) => b.name)
-                                      .firstOrNull ??
-                                  '#$id';
-                            },
-                            onSelected: (val) {
-                              setState(() => _filterBranchId = val);
+                          ),
+                        ),
+                        if (_dateFrom != null || _dateTo != null) ...[
+                          const SizedBox(width: 4),
+                          IconButton(
+                            onPressed: () {
+                              setState(() {
+                                _dateFrom = null;
+                                _dateTo = null;
+                              });
                               _reload();
                             },
+                            icon: Icon(
+                              TablerIcons.x,
+                              size: 18,
+                              color: colors.textSecondary,
+                            ),
                           ),
-                        const SizedBox(height: 8),
-                        Row(
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: colors.border),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    locale.translate('reports_total_sales_sum'),
+                    style: textStyles.bodySans.copyWith(
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  Text(
+                    '${oCcy.format(state.totalSales)} TJS',
+                    style: textStyles.h2Sans.copyWith(
+                      color: colors.brand,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 18,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              locale.translate('reports_list_title'),
+              style: textStyles.h2Sans.copyWith(
+                fontWeight: FontWeight.w600,
+                fontSize: 16,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (state.dailyReports.isEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: colors.border),
+                ),
+                child: Column(
+                  children: [
+                    Icon(
+                      TablerIcons.report_analytics,
+                      size: 40,
+                      color: colors.textTooltip,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      locale.translate('reports_empty'),
+                      style: textStyles.bodySans.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+          ];
+
+          Widget buildReport(DailyReport rep) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: () => _pickDate(isFrom: true),
-                                icon: const Icon(
-                                  TablerIcons.calendar,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  _dateFrom == null
-                                      ? locale.translate('reports_date_from')
-                                      : formatLocalizedDateTime(
-                                          context,
-                                          _dateFrom!,
-                                          style: LocalizedDateTimeStyle.date,
-                                        ),
-                                  style: textStyles.captionSans,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                            Text(
+                              formatLocalizedDateTime(
+                                context,
+                                rep.reportDate,
+                                style: LocalizedDateTimeStyle.date,
+                              ),
+                              style: textStyles.bodySans.copyWith(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 15,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                onPressed: () => _pickDate(isFrom: false),
-                                icon: const Icon(
-                                  TablerIcons.calendar,
-                                  size: 16,
-                                ),
-                                label: Text(
-                                  _dateTo == null
-                                      ? locale.translate('reports_date_to')
-                                      : formatLocalizedDateTime(
-                                          context,
-                                          _dateTo!,
-                                          style: LocalizedDateTimeStyle.date,
-                                        ),
-                                  style: textStyles.captionSans,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                            if (_dateFrom != null || _dateTo != null) ...[
-                              const SizedBox(width: 4),
-                              IconButton(
-                                onPressed: () {
-                                  setState(() {
-                                    _dateFrom = null;
-                                    _dateTo = null;
-                                  });
-                                  _reload();
-                                },
-                                icon: Icon(
-                                  TablerIcons.x,
-                                  size: 18,
+                            if (_isManagement &&
+                                (rep.branchName?.isNotEmpty ?? false)) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                rep.branchName!,
+                                style: textStyles.captionSans.copyWith(
                                   color: colors.textSecondary,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ],
                           ],
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: colors.border),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        locale.translate('reports_total_sales_sum'),
-                        style: textStyles.bodySans.copyWith(
-                          fontWeight: FontWeight.w500,
-                        ),
                       ),
-                      Text(
-                        '${oCcy.format(state.totalSales)} TJS',
-                        style: textStyles.h2Sans.copyWith(
-                          color: colors.brand,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 18,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: rep.hasInvoices
+                              ? colors.accentGreen.withValues(alpha: 0.12)
+                              : colors.surfaceNested,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          rep.hasInvoices
+                              ? locale.translate('reports_invoices_yes')
+                              : locale.translate('reports_invoices_no'),
+                          style: textStyles.captionSans.copyWith(
+                            color: rep.hasInvoices
+                                ? colors.accentGreen
+                                : colors.textSecondary,
+                            fontWeight: FontWeight.w600,
+                            fontSize: 11,
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 16),
-                Text(
-                  locale.translate('reports_list_title'),
-                  style: textStyles.h2Sans.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 16,
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        locale.translate('reports_field_total_sales'),
+                        style: textStyles.captionSans.copyWith(
+                          color: colors.textSecondary,
+                        ),
+                      ),
+                      Text(
+                        '${oCcy.format(rep.totalSales)} TJS',
+                        style: textStyles.h2Sans.copyWith(
+                          color: colors.brand,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 17,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 10),
-                if (state.dailyReports.isEmpty)
-                  Container(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: colors.border),
-                    ),
-                    child: Column(
-                      children: [
-                        Icon(
-                          TablerIcons.report_analytics,
-                          size: 40,
-                          color: colors.textTooltip,
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
                         ),
-                        const SizedBox(height: 8),
-                        Text(
-                          locale.translate('reports_empty'),
-                          style: textStyles.bodySans.copyWith(
-                            color: colors.textSecondary,
-                          ),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  ...state.dailyReports.map(
-                    (rep) => Padding(
-                      padding: const EdgeInsets.only(bottom: 12),
-                      child: Container(
-                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: colors.surface,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: colors.border),
+                          color: colors.surfaceNested,
+                          borderRadius: BorderRadius.circular(8),
                         ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        formatLocalizedDateTime(
-                                          context,
-                                          rep.reportDate,
-                                          style: LocalizedDateTimeStyle.date,
-                                        ),
-                                        style: textStyles.bodySans.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 15,
-                                        ),
-                                      ),
-                                      if (_isManagement &&
-                                          (rep.branchName?.isNotEmpty ??
-                                              false)) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          rep.branchName!,
-                                          style: textStyles.captionSans
-                                              .copyWith(
-                                                color: colors.textSecondary,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: rep.hasInvoices
-                                        ? colors.accentGreen.withValues(
-                                            alpha: 0.12,
-                                          )
-                                        : colors.surfaceNested,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    rep.hasInvoices
-                                        ? locale.translate(
-                                            'reports_invoices_yes',
-                                          )
-                                        : locale.translate(
-                                            'reports_invoices_no',
-                                          ),
-                                    style: textStyles.captionSans.copyWith(
-                                      color: rep.hasInvoices
-                                          ? colors.accentGreen
-                                          : colors.textSecondary,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                            Icon(
+                              TablerIcons.cash,
+                              size: 14,
+                              color: colors.accentGreen,
                             ),
-                            const SizedBox(height: 12),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  locale.translate('reports_field_total_sales'),
-                                  style: textStyles.captionSans.copyWith(
-                                    color: colors.textSecondary,
-                                  ),
-                                ),
-                                Text(
-                                  '${oCcy.format(rep.totalSales)} TJS',
-                                  style: textStyles.h2Sans.copyWith(
-                                    color: colors.brand,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 17,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 6,
-                              children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: colors.surfaceNested,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        TablerIcons.cash,
-                                        size: 14,
-                                        color: colors.accentGreen,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${locale.translate('reports_field_cash')}: ${oCcy.format(rep.cashAmount)}',
-                                        style: textStyles.captionSans.copyWith(
-                                          color: colors.textPrimary,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: colors.surfaceNested,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        TablerIcons.credit_card,
-                                        size: 14,
-                                        color: colors.brand,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${locale.translate('reports_field_cashless')}: ${oCcy.format(rep.cashlessAmount)}',
-                                        style: textStyles.captionSans.copyWith(
-                                          color: colors.textPrimary,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (rep.returnsCount > 0 ||
-                                    rep.returnsAmount > 0)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 8,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: colors.accentRed.withValues(
-                                        alpha: 0.08,
-                                      ),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          TablerIcons.rotate_rectangle,
-                                          size: 14,
-                                          color: colors.accentRed,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          '${locale.translate('reports_field_returns')}: ${rep.returnsCount} (${oCcy.format(rep.returnsAmount)} TJS)',
-                                          style: textStyles.captionSans
-                                              .copyWith(
-                                                color: colors.accentRed,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                              ],
-                            ),
-                            if (rep.note != null && rep.note!.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                rep.note!,
-                                style: textStyles.captionSans.copyWith(
-                                  color: colors.textSecondary,
-                                ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${locale.translate('reports_field_cash')}: ${oCcy.format(rep.cashAmount)}',
+                              style: textStyles.captionSans.copyWith(
+                                color: colors.textPrimary,
+                                fontWeight: FontWeight.w500,
                               ),
-                            ],
-                            const SizedBox(height: 8),
-                            const Divider(height: 1),
-                            const SizedBox(height: 6),
-                            Row(
-                              children: [
-                                if (_canWrite)
-                                  IconButton(
-                                    tooltip: locale.translate('common_edit'),
-                                    onPressed: () =>
-                                        _showReportForm(editing: rep),
-                                    icon: Icon(
-                                      TablerIcons.pencil,
-                                      size: 18,
-                                      color: colors.textSecondary,
-                                    ),
-                                  ),
-                                TextButton.icon(
-                                  onPressed: _exporting
-                                      ? null
-                                      : () => _export(rep, 'pdf'),
-                                  icon: Icon(
-                                    TablerIcons.file_type_pdf,
-                                    size: 16,
-                                    color: colors.brand,
-                                  ),
-                                  label: Text(
-                                    'PDF',
-                                    style: TextStyle(color: colors.brand),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                TextButton.icon(
-                                  onPressed: _exporting
-                                      ? null
-                                      : () => _export(rep, 'docx'),
-                                  icon: Icon(
-                                    TablerIcons.file_type_doc,
-                                    size: 16,
-                                    color: colors.brand,
-                                  ),
-                                  label: Text(
-                                    'Word',
-                                    style: TextStyle(color: colors.brand),
-                                  ),
-                                ),
-                                const Spacer(),
-                                if (_canDelete)
-                                  IconButton(
-                                    tooltip: locale.translate('common_delete'),
-                                    onPressed: () => _confirmDelete(rep),
-                                    icon: Icon(
-                                      TablerIcons.trash,
-                                      size: 18,
-                                      color: colors.accentRed,
-                                    ),
-                                  ),
-                              ],
                             ),
                           ],
                         ),
                       ),
-                    ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceNested,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              TablerIcons.credit_card,
+                              size: 14,
+                              color: colors.brand,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${locale.translate('reports_field_cashless')}: ${oCcy.format(rep.cashlessAmount)}',
+                              style: textStyles.captionSans.copyWith(
+                                color: colors.textPrimary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (rep.returnsCount > 0 || rep.returnsAmount > 0)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.accentRed.withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                TablerIcons.rotate_rectangle,
+                                size: 14,
+                                color: colors.accentRed,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${locale.translate('reports_field_returns')}: ${rep.returnsCount} (${oCcy.format(rep.returnsAmount)} TJS)',
+                                style: textStyles.captionSans.copyWith(
+                                  color: colors.accentRed,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
-              ],
+                  if (rep.note != null && rep.note!.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      rep.note!,
+                      style: textStyles.captionSans.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  const Divider(height: 1),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      if (_canWrite)
+                        IconButton(
+                          tooltip: locale.translate('common_edit'),
+                          onPressed: () => _showReportForm(editing: rep),
+                          icon: Icon(
+                            TablerIcons.pencil,
+                            size: 18,
+                            color: colors.textSecondary,
+                          ),
+                        ),
+                      TextButton.icon(
+                        onPressed: _exporting
+                            ? null
+                            : () => _export(rep, 'pdf'),
+                        icon: Icon(
+                          TablerIcons.file_type_pdf,
+                          size: 16,
+                          color: colors.brand,
+                        ),
+                        label: Text(
+                          'PDF',
+                          style: TextStyle(color: colors.brand),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      TextButton.icon(
+                        onPressed: _exporting
+                            ? null
+                            : () => _export(rep, 'docx'),
+                        icon: Icon(
+                          TablerIcons.file_type_doc,
+                          size: 16,
+                          color: colors.brand,
+                        ),
+                        label: Text(
+                          'Word',
+                          style: TextStyle(color: colors.brand),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_canDelete)
+                        IconButton(
+                          tooltip: locale.translate('common_delete'),
+                          onPressed: () => _confirmDelete(rep),
+                          icon: Icon(
+                            TablerIcons.trash,
+                            size: 18,
+                            color: colors.accentRed,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+
+          return RefreshIndicator(
+            onRefresh: () => _refreshReports(),
+            child: ListView.builder(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+              itemCount:
+                  header.length +
+                  (state.dailyReports.isEmpty ? 0 : state.dailyReports.length),
+              itemBuilder: (context, index) => index < header.length
+                  ? header[index]
+                  : buildReport(state.dailyReports[index - header.length]),
             ),
           );
         },

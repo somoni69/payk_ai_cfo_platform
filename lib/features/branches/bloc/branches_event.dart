@@ -20,16 +20,18 @@ class CreateBranchRequested extends BranchesEvent {
   final String? code;
   final String address;
   final String phone;
+  final bool isActive;
 
   const CreateBranchRequested({
     required this.name,
     this.code,
     required this.address,
     required this.phone,
+    this.isActive = true,
   });
 
   @override
-  List<Object?> get props => [name, code, address, phone];
+  List<Object?> get props => [name, code, address, phone, isActive];
 }
 
 class UpdateBranchRequested extends BranchesEvent {

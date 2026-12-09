@@ -26,6 +26,8 @@ class _LoyaltyClaimsTabState extends State<LoyaltyClaimsTab> {
   String _status = 'open';
   var _pageNo = 1;
   var _loading = true;
+  var _loadingMore = false;
+  var _loadSeq = 0;
   String? _error;
   LoyaltyClaimsPage? _page;
 
@@ -36,26 +38,60 @@ class _LoyaltyClaimsTabState extends State<LoyaltyClaimsTab> {
   }
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     setState(() {
       _loading = _page == null;
       _error = null;
+      _pageNo = 1;
     });
     try {
       final page = await context.read<LoyaltyRepository>().claims(
         status: _status,
-        page: _pageNo,
+        page: 1,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       widget.onOpenCountChanged?.call(page.open);
       setState(() {
         _page = page;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = error.toString();
         _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loadingMore) return;
+    final seq = _loadSeq;
+    final nextPage = _pageNo + 1;
+    setState(() => _loadingMore = true);
+    try {
+      final page = await context.read<LoyaltyRepository>().claims(
+        status: _status,
+        page: nextPage,
+      );
+      if (!mounted || seq != _loadSeq) return;
+      widget.onOpenCountChanged?.call(page.open);
+      setState(() {
+        _pageNo = nextPage;
+        final current = _page?.items ?? const <LoyaltyClaimRow>[];
+        _page = LoyaltyClaimsPage(
+          items: [...current, ...page.items],
+          total: page.total,
+          open: page.open,
+          overdue: page.overdue,
+        );
+        _loadingMore = false;
+      });
+    } catch (error) {
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _error = error.toString();
+        _loadingMore = false;
       });
     }
   }
@@ -174,6 +210,11 @@ class _LoyaltyClaimsTabState extends State<LoyaltyClaimsTab> {
                       : language.translate('loyalty_claim_status_open'),
                 ),
                 onTap: () => _open(item),
+              ),
+            if (page.total > page.items.length)
+              TextButton(
+                onPressed: _loadingMore ? null : _loadMore,
+                child: Text(language.translate('loyalty_more')),
               ),
           ],
         ],

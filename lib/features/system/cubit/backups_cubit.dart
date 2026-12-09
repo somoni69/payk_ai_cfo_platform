@@ -11,7 +11,14 @@ class BackupsCubit extends Cubit<BackupsState> {
 
   BackupsCubit(this._repository) : super(BackupsState.initial);
 
-  Future<void> loadBackups() async {
+  Future<void>? _loading;
+
+  /// Parallel calls (initial load + pull-to-refresh) share one request.
+  Future<void> loadBackups() {
+    return _loading ??= _loadBackups().whenComplete(() => _loading = null);
+  }
+
+  Future<void> _loadBackups() async {
     emit(state.copyWith(isLoading: true, clearError: true));
     try {
       final files = await _repository.listBackups();

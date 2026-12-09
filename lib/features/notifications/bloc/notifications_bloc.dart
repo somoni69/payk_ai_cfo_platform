@@ -116,12 +116,7 @@ class NotificationsBloc extends Bloc<NotificationsEvent, NotificationsState> {
           ? state as NotificationsLoaded
           : null;
       if (current == null) return;
-      emit(
-        current.copyWith(
-          errorMessage:
-              'Не удалось отметить уведомление прочитанным. Повторите попытку.',
-        ),
-      );
+      emit(current.copyWith(errorMessage: ErrorKeys.saveFailed));
     } finally {
       _markRequests.remove(event.id);
     }

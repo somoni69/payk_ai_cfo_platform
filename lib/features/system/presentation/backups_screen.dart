@@ -118,73 +118,79 @@ class _BackupsView extends StatelessWidget {
               ? const BackupsOverviewShimmer()
               : RefreshIndicator(
                   onRefresh: () => context.read<BackupsCubit>().loadBackups(),
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                    children: [
-                      Text(
-                        language.translate('backups_hint'),
-                        style: textStyles.captionSans.copyWith(
-                          color: colors.textSecondary,
+                  child: Builder(
+                    builder: (context) {
+                      final header = <Widget>[
+                        Text(
+                          language.translate('backups_hint'),
+                          style: textStyles.captionSans.copyWith(
+                            color: colors.textSecondary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      if (files.isEmpty)
-                        LedgerCard(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 32),
-                            child: Center(
-                              child: Column(
-                                children: [
-                                  Icon(
-                                    TablerIcons.database_off,
-                                    size: 40,
-                                    color: colors.textSecondary,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    language.translate('backups_empty'),
-                                    style: textStyles.bodySans.copyWith(
+                        const SizedBox(height: 16),
+                        if (files.isEmpty)
+                          LedgerCard(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 32),
+                              child: Center(
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      TablerIcons.database_off,
+                                      size: 40,
                                       color: colors.textSecondary,
                                     ),
-                                  ),
-                                ],
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      language.translate('backups_empty'),
+                                      style: textStyles.bodySans.copyWith(
+                                        color: colors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
-                        )
-                      else
-                        ...files.map(
-                          (file) => Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: LedgerCard(
-                              child: ListTile(
-                                leading: CircleAvatar(
-                                  backgroundColor: colors.brand.withValues(
-                                    alpha: 0.1,
-                                  ),
-                                  child: Icon(
-                                    TablerIcons.database,
-                                    color: colors.brand,
-                                    size: 20,
-                                  ),
-                                ),
-                                title: Text(
-                                  file.name,
-                                  style: textStyles.bodySans.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                subtitle: Text(
-                                  _sizeLabel(file.size),
-                                  style: textStyles.captionSans.copyWith(
-                                    color: colors.textSecondary,
-                                  ),
-                                ),
+                      ];
+                      Widget buildRow(BackupFile file) => Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: LedgerCard(
+                          child: ListTile(
+                            leading: CircleAvatar(
+                              backgroundColor: colors.brand.withValues(
+                                alpha: 0.1,
+                              ),
+                              child: Icon(
+                                TablerIcons.database,
+                                color: colors.brand,
+                                size: 20,
+                              ),
+                            ),
+                            title: Text(
+                              file.name,
+                              style: textStyles.bodySans.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: Text(
+                              _sizeLabel(file.size),
+                              style: textStyles.captionSans.copyWith(
+                                color: colors.textSecondary,
                               ),
                             ),
                           ),
                         ),
-                    ],
+                      );
+                      return ListView.builder(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+                        itemCount: header.length + files.length,
+                        itemBuilder: (context, index) => index < header.length
+                            ? header[index]
+                            : buildRow(files[index - header.length]),
+                      );
+                    },
                   ),
                 ),
         );

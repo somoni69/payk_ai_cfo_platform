@@ -146,6 +146,7 @@ extension _CashTabBuilders on _CashViewMixin {
           }
           final tx = item.$2!;
           return CashTransactionTile(
+            key: ValueKey(tx.id),
             transaction: tx,
             onEdit: canEdit && tx.isManual
                 ? () => _showEditTransactionSheet(context, tx)
@@ -577,12 +578,10 @@ extension _CashTabBuilders on _CashViewMixin {
                   firstDate: DateTime(2020),
                   lastDate: DateTime.now().add(const Duration(days: 1)),
                 );
-                if (picked == null) return;
+                if (picked == null || !context.mounted) return;
                 setSheetState(() => _dateFrom = picked);
                 _rebuild();
-                if (context.mounted) {
-                  bloc.add(_filterEvent());
-                }
+                bloc.add(_filterEvent());
               },
               icon: Icon(
                 TablerIcons.calendar,
@@ -604,12 +603,10 @@ extension _CashTabBuilders on _CashViewMixin {
                   firstDate: DateTime(2020),
                   lastDate: DateTime.now().add(const Duration(days: 1)),
                 );
-                if (picked == null) return;
+                if (picked == null || !context.mounted) return;
                 setSheetState(() => _dateTo = picked);
                 _rebuild();
-                if (context.mounted) {
-                  bloc.add(_filterEvent());
-                }
+                bloc.add(_filterEvent());
               },
               icon: Icon(
                 TablerIcons.calendar_event,

@@ -32,11 +32,12 @@ class _SalesProfitCardState extends State<SalesProfitCard> {
   SalesProfit? _data;
   var _loading = true;
   var _failed = false;
+  var _loadSeq = 0;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _load(fromInit: true);
   }
 
   ({DateTime from, DateTime to}) _range() {
@@ -59,24 +60,27 @@ class _SalesProfitCardState extends State<SalesProfitCard> {
     };
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _failed = false;
-    });
+  Future<void> _load({bool fromInit = false}) async {
+    final seq = ++_loadSeq;
+    if (!fromInit) {
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+    }
     try {
       final range = _range();
       final data = await context.read<CashRepository>().getSalesProfit(
         dateFrom: range.from,
         dateTo: range.to,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _data = data;
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
         _failed = true;

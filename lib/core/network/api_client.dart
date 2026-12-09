@@ -51,6 +51,7 @@ class ApiClient {
   String? _accessToken;
   String? _refreshToken;
   String _interfaceLanguage = 'ru';
+  bool _bootstrapped = false;
   Future<void>? _bootstrapFuture;
   Future<void>? _unauthorizedFuture;
   Future<_RefreshOutcome>? _refreshInFlight;
@@ -58,6 +59,7 @@ class ApiClient {
   static int _requestSequence = 0;
 
   void Function()? onUnauthorized;
+  void Function()? onAccessTokenUpdated;
 
   /// The language used for both the interface and the Accept-Language header.
   String get interfaceLanguage => _interfaceLanguage;
@@ -87,13 +89,26 @@ class ApiClient {
         onRequest: (options, handler) {
           options.headers['Accept-Language'] = _interfaceLanguage;
           options.headers.putIfAbsent('X-Request-ID', _nextRequestId);
-          final token = _accessToken;
-          if (token != null && token.isNotEmpty) {
-            options.headers['Authorization'] = 'Bearer $token';
-          } else {
-            options.headers.remove('Authorization');
+
+          void applyAuthAndProceed() {
+            options.headers['Accept-Language'] = _interfaceLanguage;
+            final token = _accessToken;
+            if (token != null && token.isNotEmpty) {
+              options.headers['Authorization'] = 'Bearer $token';
+            } else {
+              options.headers.remove('Authorization');
+            }
+            handler.next(options);
           }
-          return handler.next(options);
+
+          if (!_bootstrapped &&
+              _accessToken == null &&
+              _bootstrapFuture != null) {
+            _bootstrapFuture!.whenComplete(applyAuthAndProceed);
+            return;
+          }
+
+          applyAuthAndProceed();
         },
         onError: (DioException e, handler) async {
           final skipUnauthorized =
@@ -134,16 +149,21 @@ class ApiClient {
   }
 
   Future<void> _loadPersistentMetadata() async {
-    final values = await Future.wait<String?>([
-      _safeRead(_tokenKey),
-      _safeRead(_refreshTokenKey),
-      _safeRead(_languageKey),
-    ]);
-    _accessToken = values[0];
-    _refreshToken = values[1];
-    final savedLanguage = values[2];
-    if (savedLanguage != null && _supportedLanguages.contains(savedLanguage)) {
-      _interfaceLanguage = savedLanguage;
+    try {
+      final values = await Future.wait<String?>([
+        _safeRead(_tokenKey),
+        _safeRead(_refreshTokenKey),
+        _safeRead(_languageKey),
+      ]);
+      _accessToken ??= values[0];
+      _refreshToken ??= values[1];
+      final savedLanguage = values[2];
+      if (savedLanguage != null &&
+          _supportedLanguages.contains(savedLanguage)) {
+        _interfaceLanguage = savedLanguage;
+      }
+    } finally {
+      _bootstrapped = true;
     }
   }
 
@@ -156,11 +176,39 @@ class ApiClient {
   }
 
   Future<void> saveAccessToken(String token) async {
-    if (_accessToken != token) {
+    final changed = _accessToken != token;
+    if (changed) {
       ExpiringRequestCache.invalidateAll();
     }
-    await _storage.write(key: _tokenKey, value: token);
     _accessToken = token;
+    _bootstrapped = true;
+    try {
+      await _storage.write(key: _tokenKey, value: token);
+    } catch (_) {
+      // In-memory access token still usable for this process.
+    }
+    if (changed) {
+      onAccessTokenUpdated?.call();
+    }
+  }
+
+  /// Triggers a single-flight access-token refresh for non-Dio callers (e.g. WebSocket).
+  Future<bool> refreshAccessToken() async {
+    await bootstrap();
+    final outcome = await _refreshAccessTokenOnce();
+    if (outcome == _RefreshOutcome.expired) {
+      final token = _accessToken;
+      if (token != null && token.isNotEmpty) {
+        await _handleUnauthorized(
+          RequestOptions(
+            path: '/auth/refresh',
+            headers: {'Authorization': 'Bearer $token'},
+          ),
+        );
+      }
+      return false;
+    }
+    return outcome == _RefreshOutcome.success;
   }
 
   Future<String?> getAccessToken() async {
@@ -326,8 +374,11 @@ class ApiClient {
     } on DioException catch (error) {
       if (error.response?.statusCode == 401) {
         await _handleUnauthorized(requestOptions);
+        return false;
       }
-      return false;
+      // Surface the real retry failure (e.g. 500/timeout) instead of the stale 401.
+      handler.next(error);
+      return true;
     } catch (_) {
       return false;
     }

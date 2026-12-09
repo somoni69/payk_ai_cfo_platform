@@ -9,6 +9,7 @@ export 'assistant_state.dart';
 
 class AssistantCubit extends Cubit<AssistantState> {
   final AssistantRepository _repository;
+  final Map<String, int> _historyGen = {};
 
   AssistantCubit(this._repository) : super(AssistantState.initial);
 
@@ -53,16 +54,18 @@ class AssistantCubit extends Cubit<AssistantState> {
   }
 
   Future<void> loadHistory(String module, {int limit = 50}) async {
+    final gen = (_historyGen[module] ?? 0) + 1;
+    _historyGen[module] = gen;
     emit(state.copyWith(isLoading: true, clearError: true));
     try {
       final messages = await _repository.getHistory(module, limit: limit);
-      if (isClosed) return;
+      if (isClosed || _historyGen[module] != gen) return;
       final updated = Map<String, List<AssistantMessage>>.from(
         state.historyByModule,
       )..[module] = messages;
       emit(state.copyWith(historyByModule: updated, isLoading: false));
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed || _historyGen[module] != gen) return;
       emit(
         state.copyWith(
           isLoading: false,
@@ -72,11 +75,12 @@ class AssistantCubit extends Cubit<AssistantState> {
     }
   }
 
-  Future<void> sendMessage({
+  Future<bool> sendMessage({
     required String question,
     required String module,
   }) async {
-    if (state.isSendingMessage) return;
+    if (state.isSendingMessage) return false;
+    final gen = _historyGen[module] ?? 0;
     final currentHistory = List<AssistantMessage>.from(
       state.historyFor(module),
     );
@@ -102,37 +106,52 @@ class AssistantCubit extends Cubit<AssistantState> {
 
     try {
       final answer = await _repository.ask(question: question, module: module);
-      if (isClosed) return;
+      if (isClosed) return true;
+      if ((_historyGen[module] ?? 0) != gen) {
+        emit(state.copyWith(isSendingMessage: false));
+        return true;
+      }
       final assistantMsg = AssistantMessage(
         id: -now.millisecondsSinceEpoch - 1,
         role: 'assistant',
         text: answer,
         createdAt: DateTime.now(),
       );
-      final finalHistory = [...updatedWithUser, assistantMsg];
+      final finalHistory = [...state.historyFor(module), assistantMsg];
       final finalMap = Map<String, List<AssistantMessage>>.from(
         state.historyByModule,
       )..[module] = finalHistory;
       emit(state.copyWith(historyByModule: finalMap, isSendingMessage: false));
+      return true;
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed) return false;
+      final revertedMap = Map<String, List<AssistantMessage>>.from(
+        state.historyByModule,
+      );
+      if ((_historyGen[module] ?? 0) == gen) {
+        revertedMap[module] = currentHistory;
+      }
       emit(
         state.copyWith(
+          historyByModule: revertedMap,
           isSendingMessage: false,
           error: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
+      return false;
     }
   }
 
   Future<void> clearHistory(String module) async {
+    if (state.isSendingMessage) return;
+    _historyGen[module] = (_historyGen[module] ?? 0) + 1;
     try {
       await _repository.clearHistory(module);
       if (isClosed) return;
       final updated = Map<String, List<AssistantMessage>>.from(
         state.historyByModule,
       )..[module] = const [];
-      emit(state.copyWith(historyByModule: updated));
+      emit(state.copyWith(historyByModule: updated, clearError: true));
     } catch (e) {
       if (isClosed) return;
       emit(

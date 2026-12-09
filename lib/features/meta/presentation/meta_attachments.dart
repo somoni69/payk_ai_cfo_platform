@@ -310,11 +310,34 @@ class _AttachmentTile extends StatelessWidget {
   }
 
   void _openImage(BuildContext context, String url) {
+    final screenW = MediaQuery.sizeOf(context).width;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final decodeWidth = (screenW * dpr).round().clamp(320, 2048);
     showDialog<void>(
       context: context,
-      builder: (context) => Dialog(
+      builder: (dialogContext) => Dialog(
         child: InteractiveViewer(
-          child: Image.network(url, fit: BoxFit.contain),
+          child: Image.network(
+            url,
+            fit: BoxFit.contain,
+            cacheWidth: decodeWidth,
+            loadingBuilder: (context, child, progress) {
+              if (progress == null) return child;
+              return const SizedBox(
+                width: 220,
+                height: 220,
+                child: Center(child: CircularProgressIndicator()),
+              );
+            },
+            errorBuilder: (context, _, _) => Padding(
+              padding: const EdgeInsets.all(24),
+              child: Icon(
+                TablerIcons.photo_off,
+                size: 40,
+                color: dialogContext.colors.textSecondary,
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -333,6 +356,7 @@ class _MetaVideo extends StatefulWidget {
 
 class _MetaVideoState extends State<_MetaVideo> {
   VideoPlayerController? _controller;
+  var _initializing = false;
   var _failed = false;
 
   @override
@@ -342,6 +366,7 @@ class _MetaVideoState extends State<_MetaVideo> {
   }
 
   Future<void> _play() async {
+    if (_initializing) return;
     if (_controller != null) {
       if (_controller!.value.isPlaying) {
         await _controller!.pause();
@@ -351,27 +376,45 @@ class _MetaVideoState extends State<_MetaVideo> {
       if (mounted) setState(() {});
       return;
     }
-    final token = ApiClient().isSameOrigin(widget.url)
-        ? await ApiClient().getAccessToken()
-        : null;
-    final controller = VideoPlayerController.networkUrl(
-      Uri.parse(widget.url),
-      httpHeaders: {
-        if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
-      },
-    );
+    _initializing = true;
+    if (mounted) setState(() {});
+    VideoPlayerController? controller;
     try {
+      final token = ApiClient().isSameOrigin(widget.url)
+          ? await ApiClient().getAccessToken()
+          : null;
+      if (!mounted) return;
+      final uri = Uri.tryParse(widget.url);
+      if (uri == null) {
+        setState(() => _failed = true);
+        return;
+      }
+      controller = VideoPlayerController.networkUrl(
+        uri,
+        httpHeaders: {
+          if (token != null && token.isNotEmpty)
+            'Authorization': 'Bearer $token',
+        },
+      );
       await controller.initialize();
       var playing = controller.value.isPlaying;
       var initialized = controller.value.isInitialized;
-      controller.addListener(() {
+      final activeController = controller;
+      activeController.addListener(() {
         if (!mounted) return;
-        final value = controller.value;
+        final value = activeController.value;
+        if (value.hasError) {
+          if (!_failed) {
+            final broken = _controller;
+            _controller = null;
+            setState(() => _failed = true);
+            unawaited(broken?.dispose());
+          }
+          return;
+        }
         final nextPlaying = value.isPlaying;
         final nextInitialized = value.isInitialized;
-        if (nextPlaying == playing &&
-            nextInitialized == initialized &&
-            !value.hasError) {
+        if (nextPlaying == playing && nextInitialized == initialized) {
           return;
         }
         playing = nextPlaying;
@@ -385,8 +428,11 @@ class _MetaVideoState extends State<_MetaVideo> {
       }
       setState(() => _controller = controller);
     } catch (_) {
-      await controller.dispose();
+      await controller?.dispose();
       if (mounted) setState(() => _failed = true);
+    } finally {
+      _initializing = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -451,23 +497,30 @@ class _MetaAudio extends StatefulWidget {
 }
 
 class _MetaAudioState extends State<_MetaAudio> {
-  final _player = AudioPlayer();
+  // Lazily allocated on first play so threads with dozens of voice notes do
+  // not open native ExoPlayer / AVPlayer instances until tapped.
+  AudioPlayer? _player;
+  StreamSubscription<PlayerState>? _stateSub;
   File? _tempFile;
   var _ready = false;
   var _loading = false;
   var _failed = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _player.playerStateStream.listen((_) {
+  AudioPlayer _ensurePlayer() {
+    final existing = _player;
+    if (existing != null) return existing;
+    final created = AudioPlayer();
+    _player = created;
+    _stateSub = created.playerStateStream.listen((_) {
       if (mounted) setState(() {});
     });
+    return created;
   }
 
   @override
   void dispose() {
-    _player.dispose();
+    unawaited(_stateSub?.cancel());
+    unawaited(_player?.dispose());
     final temp = _tempFile;
     if (temp != null) {
       unawaited(
@@ -482,27 +535,37 @@ class _MetaAudioState extends State<_MetaAudio> {
   }
 
   Future<void> _toggle() async {
-    final completed = _player.processingState == ProcessingState.completed;
-    if (_player.playing && !completed) {
-      await _player.pause();
+    final player = _ensurePlayer();
+    final completed = player.processingState == ProcessingState.completed;
+    if (player.playing && !completed) {
+      await player.pause();
       if (mounted) setState(() {});
       return;
     }
     try {
       if (!_ready) {
         final file = await _download();
+        if (!mounted) {
+          if (file != null) {
+            unawaited(file.delete().catchError((Object _) => file));
+          }
+          return;
+        }
         if (file != null) {
-          await _player.setFilePath(file.path);
+          _tempFile = file;
+          await player.setFilePath(file.path);
         } else {
           // External CDN link: no PAYK token, no localhost header proxy.
-          await _player.setUrl(widget.url);
+          await player.setUrl(widget.url);
         }
+        if (!mounted) return;
         _ready = true;
       } else if (completed) {
-        await _player.seek(Duration.zero);
+        await player.seek(Duration.zero);
+        if (!mounted) return;
       }
       // play() resolves only when playback stops; do not hold the spinner.
-      unawaited(_player.play());
+      unawaited(player.play());
       if (mounted) setState(() {});
     } catch (error, stackTrace) {
       AppErrorReporter.reportOptional(error, stackTrace, context: 'meta_audio');
@@ -523,9 +586,10 @@ class _MetaAudioState extends State<_MetaAudio> {
     final bytes = response.data;
     if (bytes == null || bytes.isEmpty) throw Exception('meta_attach_failed');
     final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/${metaAudioCacheName(widget.path)}');
+    final file = File(
+      '${dir.path}/${DateTime.now().microsecondsSinceEpoch}_${metaAudioCacheName(widget.path)}',
+    );
     await file.writeAsBytes(bytes, flush: true);
-    _tempFile = file;
     return file;
   }
 
@@ -539,7 +603,8 @@ class _MetaAudioState extends State<_MetaAudio> {
         style: context.textStyles.captionSans.copyWith(color: colors.accentRed),
       );
     }
-    final playing = _player.playing;
+    final player = _player;
+    final playing = player?.playing ?? false;
     return SizedBox(
       width: 220,
       child: Row(
@@ -582,45 +647,73 @@ class _MetaAudioState extends State<_MetaAudio> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: StreamBuilder<Duration>(
-              stream: _player.positionStream,
-              builder: (context, snapshot) {
-                final position = snapshot.data ?? Duration.zero;
-                final total = _player.duration;
-                final progress = total == null || total.inMilliseconds == 0
-                    ? 0.0
-                    : (position.inMilliseconds / total.inMilliseconds).clamp(
-                        0.0,
-                        1.0,
+            child: player == null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: 0.0,
+                          minHeight: 3,
+                          color: colors.brand,
+                          backgroundColor: colors.border,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        metaAudioClock(null),
+                        style: context.textStyles.smallSans.copyWith(
+                          fontSize: 12,
+                          color: colors.textSecondary,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  )
+                : StreamBuilder<Duration>(
+                    stream: player.positionStream,
+                    builder: (context, snapshot) {
+                      final position = snapshot.data ?? Duration.zero;
+                      final total = player.duration;
+                      final progress =
+                          total == null || total.inMilliseconds == 0
+                          ? 0.0
+                          : (position.inMilliseconds / total.inMilliseconds)
+                                .clamp(0.0, 1.0);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: LinearProgressIndicator(
+                              value: progress,
+                              minHeight: 3,
+                              color: colors.brand,
+                              backgroundColor: colors.border,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            metaAudioClock(
+                              playing || position > Duration.zero
+                                  ? position
+                                  : total,
+                            ),
+                            style: context.textStyles.smallSans.copyWith(
+                              fontSize: 12,
+                              color: colors.textSecondary,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                       );
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(2),
-                      child: LinearProgressIndicator(
-                        value: progress,
-                        minHeight: 3,
-                        color: colors.brand,
-                        backgroundColor: colors.border,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      metaAudioClock(
-                        playing || position > Duration.zero ? position : total,
-                      ),
-                      style: context.textStyles.smallSans.copyWith(
-                        fontSize: 12,
-                        color: colors.textSecondary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
+                    },
+                  ),
           ),
         ],
       ),
@@ -671,7 +764,7 @@ String metaAudioClock(Duration? value) {
   return '${d.inMinutes}:$seconds';
 }
 
-class _MetaFile extends StatelessWidget {
+class _MetaFile extends StatefulWidget {
   const _MetaFile({required this.path, this.name, this.size});
 
   final String path;
@@ -679,15 +772,22 @@ class _MetaFile extends StatelessWidget {
   final int? size;
 
   @override
+  State<_MetaFile> createState() => _MetaFileState();
+}
+
+class _MetaFileState extends State<_MetaFile> {
+  var _downloading = false;
+
+  @override
   Widget build(BuildContext context) {
     final language = context.read<LanguageCubit>();
     final colors = context.colors;
     final textStyles = context.textStyles;
-    final label = name == null || name!.isEmpty
+    final label = widget.name == null || widget.name!.isEmpty
         ? language.translate('meta_attach_file')
-        : name!;
+        : widget.name!;
     return InkWell(
-      onTap: () => _share(context),
+      onTap: _downloading ? null : () => _share(context),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
@@ -701,10 +801,20 @@ class _MetaFile extends StatelessWidget {
             Expanded(
               child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
             ),
-            if (size != null && size! > 0)
-              Text(_fmtSize(size!), style: textStyles.captionSans),
+            if (widget.size != null && widget.size! > 0)
+              Text(_fmtSize(widget.size!), style: textStyles.captionSans),
             const SizedBox(width: 6),
-            Icon(TablerIcons.download, size: 16, color: colors.textSecondary),
+            if (_downloading)
+              SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: colors.brand,
+                ),
+              )
+            else
+              Icon(TablerIcons.download, size: 16, color: colors.textSecondary),
           ],
         ),
       ),
@@ -712,9 +822,20 @@ class _MetaFile extends StatelessWidget {
   }
 
   Future<void> _share(BuildContext context) async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
     final language = context.read<LanguageCubit>();
+    final origin = shareOriginFromContext(context);
     try {
-      final requestPath = path.startsWith('/') ? path : '/$path';
+      final requestPath = metaMediaRequestPath(widget.path);
+      if (requestPath == null) {
+        final uri = Uri.tryParse(widget.path.trim());
+        if (uri != null) {
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+          return;
+        }
+        throw Exception('meta_attach_failed');
+      }
       final response = await ApiClient().dio.get<List<int>>(
         requestPath,
         options: Options(responseType: ResponseType.bytes),
@@ -724,15 +845,17 @@ class _MetaFile extends StatelessWidget {
         throw Exception('meta_attach_failed');
       }
       final dir = await getTemporaryDirectory();
-      final fileName = name == null || name!.isEmpty
+      final fileName = widget.name == null || widget.name!.isEmpty
           ? 'attachment'
-          : name!.replaceAll(RegExp(r'[\\/]'), '_');
+          : widget.name!.replaceAll(RegExp(r'[\\/]'), '_');
       final file = File(
         '${dir.path}/${DateTime.now().millisecondsSinceEpoch}_$fileName',
       );
       await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
       scheduleTempFileDeletion(file);
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(file.path)], sharePositionOrigin: origin),
+      );
     } catch (error) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -744,6 +867,8 @@ class _MetaFile extends StatelessWidget {
           ),
         ),
       );
+    } finally {
+      if (mounted) setState(() => _downloading = false);
     }
   }
 

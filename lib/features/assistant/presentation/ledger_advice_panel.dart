@@ -47,11 +47,11 @@ class _LedgerAdvicePanelView extends StatefulWidget {
 class _LedgerAdvicePanelViewState extends State<_LedgerAdvicePanelView> {
   var _collapsed = false;
   String _module = kAssistantGeneralModule;
+  String? _loadedLang;
   var _started = false;
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
+  void _syncLoad() {
+    final hidesMoney = context.read<PermissionsCubit>().hidesMoney;
     String? path;
     if (widget.module == null) {
       try {
@@ -63,13 +63,28 @@ class _LedgerAdvicePanelViewState extends State<_LedgerAdvicePanelView> {
     final next =
         widget.module ??
         (path != null ? assistantModuleForPath(path) : kAssistantGeneralModule);
-    if (!_started || next != _module) {
+    final lang = context.read<LanguageCubit>().state.languageCode;
+    if (!_started || next != _module || lang != _loadedLang) {
       _started = true;
       _module = next;
-      if (_module != kAssistantGeneralModule) {
-        final lang = context.read<LanguageCubit>().state.languageCode;
+      _loadedLang = lang;
+      if (!hidesMoney && _module != kAssistantGeneralModule) {
         context.read<AssistantCubit>().loadAdvice(_module, lang: lang);
       }
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LedgerAdvicePanelView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.module != widget.module) {
+      _syncLoad();
     }
   }
 

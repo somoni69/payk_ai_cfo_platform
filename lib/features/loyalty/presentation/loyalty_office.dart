@@ -48,6 +48,8 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
   PurchaseCond? _purchase;
   int? _noVisitDays;
   var _pageNo = 1;
+  var _loadSeq = 0;
+  var _loadingMore = false;
 
   @override
   void initState() {
@@ -76,19 +78,20 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
   );
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     setState(() {
       _loading = _page == null;
       _error = null;
     });
     try {
       final page = await context.read<LoyaltyRepository>().members(_query);
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _page = page;
         _loading = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = error.toString();
         _loading = false;
@@ -261,6 +264,14 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
                 ),
               ),
             ),
+          if (_error != null && page != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                language.resolveMessage(_error!),
+                style: TextStyle(color: context.colors.accentRed),
+              ),
+            ),
           if (_loading && page == null)
             const Padding(
               padding: EdgeInsets.only(top: 32),
@@ -302,10 +313,7 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
               ),
             if (page.total > page.items.length)
               TextButton(
-                onPressed: () {
-                  _pageNo += 1;
-                  _loadMore();
-                },
+                onPressed: _loadingMore ? null : _loadMore,
                 child: Text(language.translate('loyalty_more')),
               ),
           ],
@@ -315,20 +323,42 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
   }
 
   Future<void> _loadMore() async {
+    if (_loadingMore) return;
+    final seq = _loadSeq;
+    final nextPage = _pageNo + 1;
+    setState(() => _loadingMore = true);
     try {
-      final next = await context.read<LoyaltyRepository>().members(_query);
-      if (!mounted) return;
+      final query = MemberQuery(
+        q: _search.text,
+        status: _status,
+        segment: _segment,
+        window: _window,
+        format: _format,
+        wholesale: _wholesale,
+        regular: _regular,
+        purchase: _purchase,
+        noVisitDays: _noVisitDays,
+        page: nextPage,
+      );
+      final next = await context.read<LoyaltyRepository>().members(query);
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
+        _pageNo = nextPage;
         final current = _page?.items ?? const <LoyaltyMember>[];
         _page = LoyaltyMembersPage(
           items: [...current, ...next.items],
           total: next.total,
           byStatus: next.byStatus,
         );
+        _loadingMore = false;
+        _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _error = error.toString());
+      if (!mounted || seq != _loadSeq) return;
+      setState(() {
+        _error = error.toString();
+        _loadingMore = false;
+      });
     }
   }
 
@@ -345,16 +375,18 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
         canPurchases: widget.canPurchases,
       ),
     );
-    if (changed == true) _load();
+    if (changed == true && mounted) _load();
   }
 
   Future<void> _broadcast() async {
     final language = context.read<LanguageCubit>();
+    final repo = context.read<LoyaltyRepository>();
     final tj = TextEditingController();
     final ru = TextEditingController();
     final key = DateTime.now().microsecondsSinceEpoch.toRadixString(16);
     BroadcastPreview? preview;
     String? error;
+    var busy = false;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -392,45 +424,58 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
+                onPressed: busy ? null : () => Navigator.pop(dialogContext),
                 child: Text(language.translate('common_cancel')),
               ),
               TextButton(
-                onPressed: () async {
-                  try {
-                    final repo = context.read<LoyaltyRepository>();
-                    final filters = _query.broadcastFilters();
-                    if (preview == null) {
-                      final next = await repo.previewBroadcast(
-                        filters: filters,
-                        textTj: tj.text,
-                        textRu: ru.text,
-                      );
-                      setDialog(() {
-                        preview = next;
-                        error = null;
-                      });
-                    } else {
-                      await repo.sendBroadcast(
-                        filters: filters,
-                        textTj: tj.text,
-                        textRu: ru.text,
-                        clientKey: key,
-                      );
-                      if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            language.translate('loyalty_broadcast_sent'),
-                          ),
-                        ),
-                      );
-                    }
-                  } catch (caught) {
-                    setDialog(() => error = caught.toString());
-                  }
-                },
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDialog(() {
+                          busy = true;
+                          error = null;
+                        });
+                        try {
+                          final filters = _query.broadcastFilters();
+                          if (preview == null) {
+                            final next = await repo.previewBroadcast(
+                              filters: filters,
+                              textTj: tj.text,
+                              textRu: ru.text,
+                            );
+                            if (!dialogContext.mounted) return;
+                            setDialog(() {
+                              preview = next;
+                              error = null;
+                              busy = false;
+                            });
+                          } else {
+                            await repo.sendBroadcast(
+                              filters: filters,
+                              textTj: tj.text,
+                              textRu: ru.text,
+                              clientKey: key,
+                            );
+                            if (dialogContext.mounted) {
+                              Navigator.pop(dialogContext);
+                            }
+                            if (!mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  language.translate('loyalty_broadcast_sent'),
+                                ),
+                              ),
+                            );
+                          }
+                        } catch (caught) {
+                          if (!dialogContext.mounted) return;
+                          setDialog(() {
+                            error = caught.toString();
+                            busy = false;
+                          });
+                        }
+                      },
                 child: Text(
                   language.translate(
                     preview == null ? 'loyalty_pos_calc' : 'loyalty_broadcast',
@@ -442,8 +487,10 @@ class _LoyaltyMembersTabState extends State<LoyaltyMembersTab> {
         },
       ),
     );
-    tj.dispose();
-    ru.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      tj.dispose();
+      ru.dispose();
+    });
   }
 }
 
@@ -810,17 +857,18 @@ class _LoyaltyMessagesTabState extends State<LoyaltyMessagesTab> {
   Future<void> _load() async {
     try {
       final repo = context.read<LoyaltyRepository>();
-      final summary = await repo.messageSummary();
-      final rows = await repo.messages();
-      List<LoyaltyBroadcastRow> broadcasts = const [];
-      try {
-        broadcasts = await repo.broadcasts();
-      } catch (_) {}
+      final results = await Future.wait<Object>([
+        repo.messageSummary(),
+        repo.messages(),
+        repo.broadcasts().catchError(
+          (Object _) => const <LoyaltyBroadcastRow>[],
+        ),
+      ]);
       if (!mounted) return;
       setState(() {
-        _summary = summary;
-        _rows = rows;
-        _broadcasts = broadcasts;
+        _summary = results[0] as LoyaltyMessageSummary;
+        _rows = results[1] as List<LoyaltyMessageRow>;
+        _broadcasts = results[2] as List<LoyaltyBroadcastRow>;
         _loading = false;
         _error = null;
       });
@@ -955,6 +1003,7 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
   String _productsBy = 'product';
   String? _productsFmt;
   late String _onecDay;
+  var _loadSeq = 0;
 
   @override
   void initState() {
@@ -970,6 +1019,7 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
   String get _dTo => DateTime.now().toIso8601String().substring(0, 10);
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     setState(() {
       _loading = true;
       _error = null;
@@ -978,81 +1028,79 @@ class _LoyaltyReportsTabState extends State<LoyaltyReportsTab> {
       final repo = context.read<LoyaltyRepository>();
       switch (_section) {
         case 'overview':
-          final dashboard = await repo.dashboard();
-          List<IdentifiedSlice> identified = const [];
-          try {
-            identified = await repo.identified();
-          } catch (_) {}
-          if (!mounted) return;
+          final results = await Future.wait<Object>([
+            repo.dashboard(),
+            repo.identified().catchError(
+              (Object _) => const <IdentifiedSlice>[],
+            ),
+          ]);
+          if (!mounted || seq != _loadSeq) return;
           setState(() {
-            _dashboard = dashboard;
-            _identified = identified;
+            _dashboard = results[0] as LoyaltyDashboard;
+            _identified = results[1] as List<IdentifiedSlice>;
             _loading = false;
           });
         case 'gifts':
           final g = await repo.giftsReport();
-          if (!mounted) return;
+          if (!mounted || seq != _loadSeq) return;
           setState(() {
             _gifts = g;
             _loading = false;
           });
         case 'products':
-          final prod = await repo.productsReport(
-            dFrom: _dFrom,
-            dTo: _dTo,
-            by: _productsBy,
-            fmt: _productsFmt,
-          );
-          List<PairRow> pairs = const [];
-          ItemsQuality? qual;
-          try {
-            pairs = await repo.pairsReport(
+          final results = await Future.wait<Object?>([
+            repo.productsReport(
               dFrom: _dFrom,
               dTo: _dTo,
+              by: _productsBy,
               fmt: _productsFmt,
-            );
-          } catch (_) {}
-          try {
-            qual = await repo.itemsQualityReport(from: _dFrom, to: _dTo);
-          } catch (_) {}
-          if (!mounted) return;
+            ),
+            repo
+                .pairsReport(dFrom: _dFrom, dTo: _dTo, fmt: _productsFmt)
+                .catchError((Object _) => const <PairRow>[]),
+            repo
+                .itemsQualityReport(from: _dFrom, to: _dTo)
+                .then<ItemsQuality?>((v) => v)
+                .catchError((Object _) => null),
+          ]);
+          if (!mounted || seq != _loadSeq) return;
           setState(() {
-            _products = prod;
-            _pairs = pairs;
-            _itemsQuality = qual;
+            _products = results[0] as ProductsReport;
+            _pairs = results[1] as List<PairRow>;
+            _itemsQuality = results[2] as ItemsQuality?;
             _loading = false;
           });
         case 'cost':
           final c = await repo.costReport();
-          if (!mounted) return;
+          if (!mounted || seq != _loadSeq) return;
           setState(() {
             _cost = c;
             _loading = false;
           });
         case 'debts':
           final d = await repo.debtsReport();
-          if (!mounted) return;
+          if (!mounted || seq != _loadSeq) return;
           setState(() {
             _debts = d;
             _loading = false;
           });
         case 'suspicious':
           final s = await repo.suspiciousReport();
-          if (!mounted) return;
+          if (!mounted || seq != _loadSeq) return;
           setState(() {
             _suspicious = s;
             _loading = false;
           });
         case 'onec_checks':
           final oc = await repo.onecChecksReport(_onecDay);
-          if (!mounted) return;
+          if (!mounted || seq != _loadSeq) return;
           setState(() {
             _onecChecks = oc;
             _loading = false;
           });
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = error.toString();
         _loading = false;
@@ -1437,16 +1485,27 @@ class _LoyaltySettingsTabState extends State<LoyaltySettingsTab> {
     _loadRegisters();
   }
 
+  @override
+  void didUpdateWidget(covariant LoyaltySettingsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldTitle = oldWidget.state.program?.title;
+    final newTitle = widget.state.program?.title;
+    if (newTitle != null && newTitle != oldTitle && _title.text == oldTitle) {
+      _title.text = newTitle;
+    }
+  }
+
   Future<void> _loadRegisters() async {
     final repo = context.read<LoyaltyRepository>();
-    try {
-      final pos = await repo.posRegisters();
-      if (mounted) setState(() => _posRegisters = pos);
-    } catch (_) {}
-    try {
-      final onec = await repo.onecRegisters();
-      if (mounted) setState(() => _onecRegisters = onec);
-    } catch (_) {}
+    final results = await Future.wait<Object>([
+      repo.posRegisters().catchError((Object _) => const <PosRegisterLite>[]),
+      repo.onecRegisters().catchError((Object _) => const <String>[]),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _posRegisters = results[0] as List<PosRegisterLite>;
+      _onecRegisters = results[1] as List<String>;
+    });
   }
 
   @override
@@ -1510,12 +1569,37 @@ class _LoyaltySettingsTabState extends State<LoyaltySettingsTab> {
             child: Text(language.translate('loyalty_create')),
           ),
         ] else ...[
-          TextField(
-            controller: _title,
-            enabled: widget.canEdit,
-            decoration: InputDecoration(
-              labelText: language.translate('loyalty_program_title'),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _title,
+                  enabled: widget.canEdit,
+                  decoration: InputDecoration(
+                    labelText: language.translate('loyalty_program_title'),
+                  ),
+                ),
+              ),
+              if (widget.canEdit) ...[
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          final trimmed = _title.text.trim();
+                          if (trimmed.isEmpty || trimmed == program.title) {
+                            return;
+                          }
+                          _run(() async {
+                            await context
+                                .read<LoyaltyRepository>()
+                                .updateProgram(title: trimmed);
+                          });
+                        },
+                  child: Text(language.translate('common_save')),
+                ),
+              ],
+            ],
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -1708,7 +1792,7 @@ class _LoyaltySettingsTabState extends State<LoyaltySettingsTab> {
       ),
     );
     final title = name.text.trim();
-    name.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) => name.dispose());
     if (ok != true || title.isEmpty || !mounted) return;
     await _run(() async {
       await context.read<LoyaltyRepository>().createTerminal(

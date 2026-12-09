@@ -659,17 +659,26 @@ Future<bool> showEditLoyaltyTerminalDialog(
     ),
   );
   final title = name.text.trim();
-  name.dispose();
+  WidgetsBinding.instance.addPostFrameCallback((_) => name.dispose());
   if (ok != true || title.isEmpty || !context.mounted) return false;
-  await context.read<LoyaltyRepository>().updateTerminal(
-    terminal.id,
-    name: title,
-    formatCode: format,
-    isActive: active,
-    coinEnabled: coin,
-    onecRegister: onecReg,
-    posRegisterId: posRegId,
-    posSystem: posSystem,
-  );
-  return true;
+  try {
+    await context.read<LoyaltyRepository>().updateTerminal(
+      terminal.id,
+      name: title,
+      formatCode: format,
+      isActive: active,
+      coinEnabled: coin,
+      onecRegister: onecReg,
+      posRegisterId: posRegId,
+      posSystem: posSystem,
+    );
+    return true;
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(language.resolveMessage(error.toString()))),
+      );
+    }
+    return false;
+  }
 }

@@ -50,6 +50,7 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
 
   var _loading = true;
   var _saving = false;
+  var _busyAction = false;
   String? _error;
   ThreadCard? _card;
   List<CardHistoryEntry> _history = const [];
@@ -87,11 +88,21 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
   Future<void> _load() async {
     final repo = context.read<MetaRepository>();
     try {
-      final card = await repo.getThreadCard(widget.thread.id);
-      final history = await repo.getThreadHistory(widget.thread.id);
-      final tasks = await repo.getThreadTasks(widget.thread.id);
-      final staff = await repo.getStaff();
+      final results = await Future.wait<Object>([
+        repo.getThreadCard(widget.thread.id),
+        repo
+            .getThreadHistory(widget.thread.id)
+            .catchError((Object _) => const <CardHistoryEntry>[]),
+        repo
+            .getThreadTasks(widget.thread.id)
+            .catchError((Object _) => const <ThreadTask>[]),
+        repo.getStaff().catchError((Object _) => const <MetaStaff>[]),
+      ]);
       if (!mounted) return;
+      final card = results[0] as ThreadCard;
+      final history = results[1] as List<CardHistoryEntry>;
+      final tasks = results[2] as List<ThreadTask>;
+      final staff = results[3] as List<MetaStaff>;
       _apply(card);
       setState(() {
         _history = history;
@@ -111,13 +122,15 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
     }
   }
 
-  void _apply(ThreadCard card) {
-    final client = card.client;
-    _name.text = client?.fullName ?? widget.thread.titleOr('');
-    _phone.text = client?.phone ?? widget.thread.peerPhone ?? '';
-    _region.text = client?.region ?? '';
-    _birthday = DateTime.tryParse(client?.birthDate ?? '');
-    _contacts = [...?client?.contacts];
+  void _apply(ThreadCard card, {bool overwriteForm = true}) {
+    if (overwriteForm) {
+      final client = card.client;
+      _name.text = client?.fullName ?? widget.thread.titleOr('');
+      _phone.text = client?.phone ?? widget.thread.peerPhone ?? '';
+      _region.text = client?.region ?? '';
+      _birthday = DateTime.tryParse(client?.birthDate ?? '');
+      _contacts = [...?client?.contacts];
+    }
     _card = card;
     if (_taskTitle.text.trim().isEmpty) {
       _taskTitle.text = '';
@@ -125,6 +138,7 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
   }
 
   Future<void> _save() async {
+    if (_saving) return;
     final name = _name.text.trim();
     if (name.isEmpty) return;
     setState(() => _saving = true);
@@ -173,11 +187,16 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
   }
 
   Future<void> _pickBirthday() async {
+    final now = DateTime.now();
+    final minDate = DateTime(1940);
+    var initial = _birthday ?? DateTime(1995);
+    if (initial.isBefore(minDate)) initial = minDate;
+    if (initial.isAfter(now)) initial = now;
     final picked = await showDatePicker(
       context: context,
-      initialDate: _birthday ?? DateTime(1995),
-      firstDate: DateTime(1940),
-      lastDate: DateTime.now(),
+      initialDate: initial,
+      firstDate: minDate,
+      lastDate: now,
     );
     if (picked == null || !mounted) return;
     setState(() => _birthday = picked);
@@ -228,19 +247,22 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
       ),
     );
     final text = reason.text.trim();
-    reason.dispose();
-    if (confirmed != true || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => reason.dispose());
+    if (confirmed != true || !mounted || _busyAction) return;
+    _busyAction = true;
     try {
       final card = await context.read<MetaRepository>().rejectThread(
         widget.thread.id,
         text.isEmpty ? null : text,
       );
       if (!mounted) return;
-      setState(() => _apply(card));
+      setState(() => _apply(card, overwriteForm: false));
       await _reloadHistory();
     } catch (e) {
       if (!mounted) return;
       _snack(_caughtKey(e));
+    } finally {
+      _busyAction = false;
     }
   }
 
@@ -302,9 +324,12 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
     );
     final dealTitle = title.text.trim();
     final dealAmount = amount.text.trim();
-    title.dispose();
-    amount.dispose();
-    if (ok != true || dealTitle.isEmpty || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      title.dispose();
+      amount.dispose();
+    });
+    if (ok != true || dealTitle.isEmpty || !mounted || _busyAction) return;
+    _busyAction = true;
     try {
       final card = await context.read<MetaRepository>().createCardDeal(
         widget.thread.id,
@@ -313,15 +338,19 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
         stage: stage,
       );
       if (!mounted) return;
-      setState(() => _apply(card));
+      setState(() => _apply(card, overwriteForm: false));
       await _reloadHistory();
     } catch (e) {
       if (!mounted) return;
       _snack(_caughtKey(e));
+    } finally {
+      _busyAction = false;
     }
   }
 
   Future<void> _setDealStage(CardDeal deal, String stage) async {
+    if (_busyAction) return;
+    _busyAction = true;
     try {
       final card = await context.read<MetaRepository>().updateCardDeal(
         widget.thread.id,
@@ -329,16 +358,20 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
         stage,
       );
       if (!mounted) return;
-      setState(() => _apply(card));
+      setState(() => _apply(card, overwriteForm: false));
     } catch (e) {
       if (!mounted) return;
       _snack(_caughtKey(e));
+    } finally {
+      _busyAction = false;
     }
   }
 
   Future<void> _addTask() async {
+    if (_busyAction) return;
     final title = _taskTitle.text.trim();
     if (title.isEmpty) return;
+    _busyAction = true;
     final repo = context.read<MetaRepository>();
     try {
       await repo.createThreadTask(
@@ -347,6 +380,7 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
         dueDate: _taskDue,
         assigneeId: _taskAssignee,
       );
+      if (!mounted) return;
       _taskTitle.clear();
       final tasks = await repo.getThreadTasks(widget.thread.id);
       if (!mounted) return;
@@ -355,10 +389,14 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
     } catch (e) {
       if (!mounted) return;
       _snack(_caughtKey(e));
+    } finally {
+      _busyAction = false;
     }
   }
 
   Future<void> _finishTask(ThreadTask task) async {
+    if (_busyAction) return;
+    _busyAction = true;
     final repo = context.read<MetaRepository>();
     try {
       await repo.finishThreadTask(widget.thread.id, task.id);
@@ -368,6 +406,8 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
     } catch (e) {
       if (!mounted) return;
       _snack(_caughtKey(e));
+    } finally {
+      _busyAction = false;
     }
   }
 
@@ -377,7 +417,8 @@ class _MetaClientCardScreenState extends State<MetaClientCardScreen>
         : widget.thread.peerPhone;
     final href = phoneHref(raw);
     if (href == null) return;
-    launchUrl(Uri.parse(href));
+    final uri = Uri.tryParse(href);
+    if (uri != null) launchUrl(uri);
   }
 
   @override

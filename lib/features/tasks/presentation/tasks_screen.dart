@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -125,11 +126,26 @@ mixin _TasksViewMixin<T extends StatefulWidget> on State<T> {
 
   Future<void> _refreshTasks(BuildContext context) async {
     final bloc = context.read<TasksBloc>();
+    final loadDone = bloc.stream
+        .firstWhere(
+          (state) =>
+              state is TasksError ||
+              (state is TasksLoaded && !state.isRefreshing),
+        )
+        .timeout(const Duration(seconds: 15), onTimeout: () => bloc.state);
     bloc.add(const LoadTasks(forceRefresh: true));
-    bloc.add(const LoadMyTasks(forceRefresh: true));
-    await bloc.stream.firstWhere(
-      (state) => state is TasksLoaded && !state.isRefreshing,
-    );
+    final afterLoad = await loadDone;
+    if (afterLoad is TasksLoaded) {
+      final myDone = bloc.stream
+          .firstWhere(
+            (state) =>
+                state is TasksError ||
+                (state is TasksLoaded && !state.isMyTasksLoading),
+          )
+          .timeout(const Duration(seconds: 15), onTimeout: () => bloc.state);
+      bloc.add(const LoadMyTasks(forceRefresh: true));
+      await myDone;
+    }
   }
 
   void _rebuild([VoidCallback? fn]) {
@@ -275,6 +291,7 @@ class TasksView extends StatefulWidget {
 
 class _TasksViewState extends State<TasksView> with _TasksViewMixin {
   var _visibleLoadScheduled = false;
+  var _initialMyTasksRequested = false;
   _TasksHomeTab _activeTab = _TasksHomeTab.overview;
   final Set<_TasksHomeTab> _visitedTabs = {_TasksHomeTab.overview};
 
@@ -352,6 +369,7 @@ class _TasksViewState extends State<TasksView> with _TasksViewMixin {
       listenWhen: (previous, current) {
         if (current is! TasksLoaded) return false;
         final becameLoadedWithoutMyTasks =
+            !_initialMyTasksRequested &&
             previous is! TasksLoaded &&
             !current.myTasksLoaded &&
             !current.isMyTasksLoading;
@@ -363,7 +381,10 @@ class _TasksViewState extends State<TasksView> with _TasksViewMixin {
       },
       listener: (context, state) {
         if (state is! TasksLoaded) return;
-        if (!state.myTasksLoaded && !state.isMyTasksLoading) {
+        if (!_initialMyTasksRequested &&
+            !state.myTasksLoaded &&
+            !state.isMyTasksLoading) {
+          _initialMyTasksRequested = true;
           context.read<TasksBloc>().add(const LoadMyTasks());
         }
         final msg = state.actionMessage;
@@ -1487,7 +1508,7 @@ class _TasksSearchFilterBarState extends State<_TasksSearchFilterBar> {
   @override
   void didUpdateWidget(covariant _TasksSearchFilterBar oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.searchQuery != _controller.text) {
+    if (widget.searchQuery != _controller.text.trim()) {
       _controller.value = TextEditingValue(
         text: widget.searchQuery,
         selection: TextSelection.collapsed(offset: widget.searchQuery.length),

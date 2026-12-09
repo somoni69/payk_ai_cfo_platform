@@ -56,11 +56,14 @@ class MockCashTestRepository implements CashRepository {
   int shiftReads = 0;
   int registerReads = 0;
 
+  CashOperationFilters? lastFilters;
+
   @override
   Future<List<Transaction>> getTransactions({
     CashOperationFilters filters = const CashOperationFilters(),
   }) async {
     transactionReads++;
+    lastFilters = filters;
     if (shouldFail) throw Exception('Get tx error');
     final gate = transactionGate;
     if (gate != null) return gate.future;
@@ -468,6 +471,71 @@ void main() {
 
       expect(state.activeShift, isNull);
       expect(repository.activeShift, isNull);
+    });
+
+    test(
+      'closing a shift reports through feedback, never as an errorMessage',
+      () async {
+        bloc.add(LoadCashData());
+        await bloc.stream.firstWhere((s) => s is CashLoaded);
+
+        final emitted = <CashState>[];
+        final sub = bloc.stream.listen(emitted.add);
+        bloc.add(const CloseShiftRequested(1200.0));
+        final state =
+            await bloc.stream.firstWhere(
+                  (s) =>
+                      s is CashLoaded && !s.isSubmitting && s.feedback != null,
+                )
+                as CashLoaded;
+        await sub.cancel();
+
+        expect(state.feedback, isNotNull);
+        expect(state.errorMessage, isNull);
+        expect(
+          emitted.whereType<CashLoaded>().map((s) => s.errorMessage),
+          everyElement(isNull),
+          reason: 'a successful close must never surface as an error',
+        );
+      },
+    );
+
+    test('clearing the date filter really drops it from the request', () async {
+      bloc.add(LoadCashData());
+      await bloc.stream.firstWhere((s) => s is CashLoaded);
+
+      final from = DateTime(2026, 7, 1);
+      final to = DateTime(2026, 7, 31);
+      bloc.add(
+        SearchFilterChanged(
+          query: '',
+          filterType: 'all',
+          dateFrom: from,
+          dateTo: to,
+        ),
+      );
+      final filtered =
+          await bloc.stream.firstWhere(
+                (s) => s is CashLoaded && s.dateFrom == from,
+              )
+              as CashLoaded;
+      expect(filtered.dateTo, to);
+      await Future<void>.delayed(Duration.zero);
+      expect(repository.lastFilters?.dateFrom, from);
+
+      bloc.add(const SearchFilterChanged(query: '', filterType: 'all'));
+      final cleared =
+          await bloc.stream.firstWhere(
+                (s) =>
+                    s is CashLoaded && s.dateFrom == null && s.dateTo == null,
+              )
+              as CashLoaded;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(cleared.dateFrom, isNull);
+      expect(cleared.dateTo, isNull);
+      expect(repository.lastFilters?.dateFrom, isNull);
+      expect(repository.lastFilters?.dateTo, isNull);
     });
 
     test(

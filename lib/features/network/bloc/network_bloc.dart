@@ -12,12 +12,32 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
 
   NetworkBloc(this._repository) : super(const NetworkLoading()) {
     on<LoadNetworkData>(_onLoadNetworkData, transformer: restartable());
-    on<CreateStoreRequested>(_onCreateStoreRequested);
-    on<UpdateStoreRequested>(_onUpdateStoreRequested);
-    on<DeleteStoreRequested>(_onDeleteStoreRequested);
-    on<ResetDirectorPasswordRequested>(_onResetDirectorPasswordRequested);
-    on<EnterStoreRequested>(_onEnterStoreRequested);
-    on<LeaveStoreRequested>(_onLeaveStoreRequested);
+    // Mutations queue: entering/leaving a store or saving twice must never
+    // race (the second response would overwrite the first).
+    on<CreateStoreRequested>(
+      _onCreateStoreRequested,
+      transformer: sequential(),
+    );
+    on<UpdateStoreRequested>(
+      _onUpdateStoreRequested,
+      transformer: sequential(),
+    );
+    on<DeleteStoreRequested>(
+      _onDeleteStoreRequested,
+      transformer: sequential(),
+    );
+    on<ResetDirectorPasswordRequested>(
+      _onResetDirectorPasswordRequested,
+      transformer: sequential(),
+    );
+    on<EnterStoreRequested>(_onEnterStoreRequested, transformer: sequential());
+    on<LeaveStoreRequested>(_onLeaveStoreRequested, transformer: sequential());
+  }
+
+  /// The freshest loaded state after an `await` (a refresh may have landed).
+  NetworkLoaded _latest(NetworkLoaded snapshot) {
+    final current = state;
+    return current is NetworkLoaded ? current : snapshot;
   }
 
   (DateTime?, DateTime?) _dateRangeFor(NetworkPeriod period) {
@@ -82,6 +102,7 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
         emit(
           (state as NetworkLoaded).copyWith(
             isSummaryLoading: false,
+            actionFailed: true,
             actionMessage: () =>
                 userFacingError(e, fallback: ErrorKeys.loadFailed),
           ),
@@ -126,11 +147,12 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
         emit(
           (state as NetworkLoaded).copyWith(
             isSummaryLoading: false,
+            actionFailed: true,
             actionMessage: () => msg,
           ),
         );
       } else if (previous != null) {
-        emit(previous.copyWith(actionMessage: () => msg));
+        emit(previous.copyWith(actionFailed: true, actionMessage: () => msg));
       } else {
         emit(NetworkError(msg));
       }
@@ -149,9 +171,9 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
     try {
       final newStore = await _repository.createStore(event.input);
       if (current != null) {
-        final updatedStores = [...current.stores, newStore];
+        final updatedStores = [..._latest(current).stores, newStore];
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             stores: updatedStores,
             isSubmitting: false,
             actionMessage: () => 'network_store_created',
@@ -161,8 +183,9 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
     } catch (e) {
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             isSubmitting: false,
+            actionFailed: true,
             actionMessage: () =>
                 userFacingError(e, fallback: ErrorKeys.saveFailed),
           ),
@@ -190,11 +213,11 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
       );
 
       if (current != null) {
-        final updatedStores = current.stores
-            .map((s) => s.id == updated.id ? updated : s)
-            .toList();
+        final updatedStores = _latest(
+          current,
+        ).stores.map((s) => s.id == updated.id ? updated : s).toList();
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             stores: updatedStores,
             isSubmitting: false,
             actionMessage: () => 'network_store_updated',
@@ -204,8 +227,9 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
     } catch (e) {
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             isSubmitting: false,
+            actionFailed: true,
             actionMessage: () =>
                 userFacingError(e, fallback: ErrorKeys.saveFailed),
           ),
@@ -229,8 +253,10 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
 
       if (current != null) {
         final updatedStores = result.deleted
-            ? current.stores.where((s) => s.id != event.storeId).toList()
-            : current.stores.map((s) {
+            ? _latest(
+                current,
+              ).stores.where((s) => s.id != event.storeId).toList()
+            : _latest(current).stores.map((s) {
                 if (s.id == event.storeId) {
                   return s.copyWith(isActive: false);
                 }
@@ -238,7 +264,7 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
               }).toList();
 
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             stores: updatedStores,
             isSubmitting: false,
             actionMessage: () => result.deleted
@@ -252,8 +278,9 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
     } catch (e) {
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             isSubmitting: false,
+            actionFailed: true,
             actionMessage: () =>
                 userFacingError(e, fallback: ErrorKeys.saveFailed),
           ),
@@ -280,7 +307,7 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
 
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             isSubmitting: false,
             actionMessage: () => 'network_director_password_reset',
           ),
@@ -289,8 +316,9 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
     } catch (e) {
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             isSubmitting: false,
+            actionFailed: true,
             actionMessage: () =>
                 userFacingError(e, fallback: ErrorKeys.saveFailed),
           ),
@@ -312,7 +340,7 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
       final acting = await _repository.enterStore(event.storeId);
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             actingStore: () => acting,
             isSubmitting: false,
             actionMessage: () => 'network_entered',
@@ -322,8 +350,9 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
     } catch (e) {
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             isSubmitting: false,
+            actionFailed: true,
             actionMessage: () =>
                 userFacingError(e, fallback: ErrorKeys.saveFailed),
           ),
@@ -345,7 +374,7 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
       await _repository.leaveStore();
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             actingStore: () => null,
             isSubmitting: false,
             actionMessage: () => 'network_left',
@@ -355,8 +384,9 @@ class NetworkBloc extends Bloc<NetworkEvent, NetworkState> {
     } catch (e) {
       if (current != null) {
         emit(
-          current.copyWith(
+          _latest(current).copyWith(
             isSubmitting: false,
+            actionFailed: true,
             actionMessage: () =>
                 userFacingError(e, fallback: ErrorKeys.saveFailed),
           ),

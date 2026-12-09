@@ -86,6 +86,13 @@ class _UsersViewState extends State<UsersView> {
         ),
       ),
       body: BlocListener<UsersBloc, UsersState>(
+        // Only react to a *new* message; otherwise every unrelated rebuild
+        // (search, refresh) re-shows the previous toast.
+        listenWhen: (previous, current) =>
+            (current.errorMessage != null &&
+                current.errorMessage != previous.errorMessage) ||
+            (current.successMessage != null &&
+                current.successMessage != previous.successMessage),
         listener: (context, state) {
           if (state.errorMessage != null) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -1451,7 +1458,7 @@ String _userRoleTranslationKey(String role) {
   };
 }
 
-void _confirmDelete(BuildContext context, String id) {
+void _confirmDelete(BuildContext context, UsersBloc usersBloc, String id) {
   final colors = context.colors;
   final textStyles = context.textStyles;
   final language = context.read<LanguageCubit>();
@@ -1474,7 +1481,7 @@ void _confirmDelete(BuildContext context, String id) {
           ),
           TextButton(
             onPressed: () {
-              context.read<UsersBloc>().add(DeleteUserRequested(id));
+              usersBloc.add(DeleteUserRequested(id));
               Navigator.pop(dCtx);
             },
             child: Text(
@@ -1492,6 +1499,8 @@ Future<void> _showUserDialog(BuildContext context, {UserProfile? user}) async {
   final colors = context.colors;
   final textStyles = context.textStyles;
   final language = context.read<LanguageCubit>();
+  // The sheet is hosted on the root navigator, above UsersBloc's provider.
+  final usersBloc = context.read<UsersBloc>();
 
   final isEdit = user != null;
   final fullNameCtrl = TextEditingController(text: user?.fullName);
@@ -1502,15 +1511,10 @@ Future<void> _showUserDialog(BuildContext context, {UserProfile? user}) async {
 
   bool obscurePassword = true;
   String role = user?.role ?? 'observer';
-  String branch = 'users_branch_none';
   bool active = user?.active ?? true;
   bool twoFactor = user?.twoFactor ?? false;
+  String? validationError;
 
-  final branches = [
-    'users_branch_none',
-    'users_branch_center',
-    'users_branch_kassa2',
-  ];
   final roles = [
     'observer',
     'manager',
@@ -1521,18 +1525,42 @@ Future<void> _showUserDialog(BuildContext context, {UserProfile? user}) async {
     'director',
   ];
 
-  try {
-    await LedgerBottomSheet.show(
-      context: context,
-      title: isEdit
-          ? language.translate('users_edit_title')
-          : language.translate('users_new_title'),
-      builder: (context, setModalState) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+  await LedgerBottomSheet.show(
+    context: context,
+    disposables: [
+      fullNameCtrl,
+      usernameCtrl,
+      emailCtrl,
+      phoneCtrl,
+      passwordCtrl,
+    ],
+    title: isEdit
+        ? language.translate('users_edit_title')
+        : language.translate('users_new_title'),
+    builder: (sheetContext, setModalState) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            language.translate('users_full_name'),
+            style: textStyles.captionSans.copyWith(
+              fontWeight: FontWeight.w500,
+              color: colors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: fullNameCtrl,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              hintText: language.translate('users_name_placeholder'),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          if (!isEdit) ...[
             Text(
-              language.translate('users_full_name'),
+              language.translate('users_login'),
               style: textStyles.captionSans.copyWith(
                 fontWeight: FontWeight.w500,
                 color: colors.textSecondary,
@@ -1540,314 +1568,256 @@ Future<void> _showUserDialog(BuildContext context, {UserProfile? user}) async {
             ),
             const SizedBox(height: 6),
             TextField(
-              controller: fullNameCtrl,
+              controller: usernameCtrl,
               style: textStyles.bodySans,
               decoration: InputDecoration(
-                hintText: language.translate('users_name_placeholder'),
+                hintText: language.translate('users_login_placeholder'),
               ),
             ),
             const SizedBox(height: 14),
+          ],
 
-            if (!isEdit) ...[
-              Text(
-                language.translate('users_login'),
-                style: textStyles.captionSans.copyWith(
-                  fontWeight: FontWeight.w500,
-                  color: colors.textSecondary,
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      language.translate('users_email'),
+                      style: textStyles.captionSans.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: emailCtrl,
+                      style: textStyles.bodySans,
+                      decoration: const InputDecoration(
+                        hintText: 'user@example.com',
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: usernameCtrl,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  hintText: language.translate('users_login_placeholder'),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      language.translate('users_phone'),
+                      style: textStyles.captionSans.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: phoneCtrl,
+                      style: textStyles.bodySans,
+                      decoration: const InputDecoration(
+                        hintText: '+992 900 00 00 00',
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 14),
             ],
+          ),
+          const SizedBox(height: 14),
 
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        language.translate('users_email'),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      language.translate('users_role'),
+                      style: textStyles.captionSans.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: colors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    ExpansibleWidget<String>.selection(
+                      cardPadding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 0,
+                      ),
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                      title: Text(
+                        language.translate(_userRoleTranslationKey(role)),
                         style: textStyles.captionSans.copyWith(
                           fontWeight: FontWeight.w500,
-                          color: colors.textSecondary,
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: emailCtrl,
-                        style: textStyles.bodySans,
-                        decoration: const InputDecoration(
-                          hintText: 'user@example.com',
-                        ),
-                      ),
-                    ],
-                  ),
+                      items: roles,
+                      selectedValue: role,
+                      itemLabelBuilder: (rCode) =>
+                          language.translate(_userRoleTranslationKey(rCode)),
+                      onSelected: (val) {
+                        setModalState(() => role = val);
+                      },
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        language.translate('users_phone'),
-                        style: textStyles.captionSans.copyWith(
-                          fontWeight: FontWeight.w500,
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      TextField(
-                        controller: phoneCtrl,
-                        style: textStyles.bodySans,
-                        decoration: const InputDecoration(
-                          hintText: '+992 900 00 00 00',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          Text(
+            isEdit
+                ? language.translate('users_new_password')
+                : language.translate('users_password'),
+            style: textStyles.captionSans.copyWith(
+              fontWeight: FontWeight.w500,
+              color: colors.textSecondary,
             ),
-            const SizedBox(height: 14),
-
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        language.translate('users_role'),
-                        style: textStyles.captionSans.copyWith(
-                          fontWeight: FontWeight.w500,
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      ExpansibleWidget<String>.selection(
-                        cardPadding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 0,
-                        ),
-                        tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                        title: Text(
-                          language.translate(_userRoleTranslationKey(role)),
-                          style: textStyles.captionSans.copyWith(
-                            fontWeight: FontWeight.w500,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        items: roles,
-                        selectedValue: role,
-                        itemLabelBuilder: (rCode) =>
-                            language.translate(_userRoleTranslationKey(rCode)),
-                        onSelected: (val) {
-                          setModalState(() => role = val);
-                        },
-                      ),
-                    ],
-                  ),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: passwordCtrl,
+            obscureText: obscurePassword,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              hintText: language.translate('users_password_hint'),
+              suffixIcon: IconButton(
+                icon: Icon(
+                  obscurePassword ? TablerIcons.eye : TablerIcons.eye_off,
+                  size: 20,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        language.translate('users_branch'),
-                        style: textStyles.captionSans.copyWith(
-                          fontWeight: FontWeight.w500,
-                          color: colors.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      ExpansibleWidget<String>.selection(
-                        cardPadding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 0,
-                        ),
-                        tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                        title: Text(
-                          language.translateMessage(branch),
-                          style: textStyles.captionSans.copyWith(
-                            fontWeight: FontWeight.w500,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        items: branches,
-                        selectedValue: branch,
-                        itemLabelBuilder: (b) => language.translateMessage(b),
-                        onSelected: (val) {
-                          setModalState(() => branch = val);
-                        },
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-
-            Text(
-              isEdit
-                  ? language.translate('users_new_password')
-                  : language.translate('users_password'),
-              style: textStyles.captionSans.copyWith(
-                fontWeight: FontWeight.w500,
-                color: colors.textSecondary,
+                onPressed: () {
+                  setModalState(() {
+                    obscurePassword = !obscurePassword;
+                  });
+                },
               ),
             ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: passwordCtrl,
-              obscureText: obscurePassword,
+          ),
+          const SizedBox(height: 20),
+
+          Text(
+            language.translate('users_security_access'),
+            style: textStyles.captionSans.copyWith(
+              fontWeight: FontWeight.w600,
+              color: colors.textSecondary,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile.adaptive(
+            value: active,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              language.translate('users_account_active'),
               style: textStyles.bodySans,
-              decoration: InputDecoration(
-                hintText: language.translate('users_password_hint'),
-                suffixIcon: IconButton(
-                  icon: Icon(
-                    obscurePassword ? TablerIcons.eye : TablerIcons.eye_off,
-                    size: 20,
-                  ),
-                  onPressed: () {
-                    setModalState(() {
-                      obscurePassword = !obscurePassword;
-                    });
-                  },
-                ),
-              ),
             ),
-            const SizedBox(height: 20),
-
-            Text(
-              language.translate('users_security_access'),
+            onChanged: (val) => setModalState(() => active = val),
+          ),
+          SwitchListTile.adaptive(
+            value: twoFactor,
+            contentPadding: EdgeInsets.zero,
+            title: Text(
+              language.translate('users_two_factor'),
+              style: textStyles.bodySans,
+            ),
+            subtitle: Text(
+              language.translate('users_two_factor_hint'),
               style: textStyles.captionSans.copyWith(
-                fontWeight: FontWeight.w600,
                 color: colors.textSecondary,
               ),
             ),
+            onChanged: (val) => setModalState(() => twoFactor = val),
+          ),
+          if (validationError != null) ...[
             const SizedBox(height: 8),
-            SwitchListTile.adaptive(
-              value: active,
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                language.translate('users_account_active'),
-                style: textStyles.bodySans,
-              ),
-              onChanged: (val) => setModalState(() => active = val),
+            Text(
+              language.translate(validationError!),
+              style: textStyles.captionSans.copyWith(color: colors.accentRed),
             ),
-            SwitchListTile.adaptive(
-              value: twoFactor,
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                language.translate('users_two_factor'),
-                style: textStyles.bodySans,
-              ),
-              subtitle: Text(
-                language.translate('users_two_factor_hint'),
-                style: textStyles.captionSans.copyWith(
-                  color: colors.textSecondary,
-                ),
-              ),
-              onChanged: (val) => setModalState(() => twoFactor = val),
-            ),
-            const SizedBox(height: 24),
+          ],
+          const SizedBox(height: 24),
 
+          SizedBox(
+            height: kLedgerModalButtonHeight,
+            child: ElevatedButton(
+              onPressed: () {
+                final fn = fullNameCtrl.text.trim();
+                final un = usernameCtrl.text.trim();
+                final em = emailCtrl.text.trim();
+                final ph = phoneCtrl.text.trim();
+                final pw = passwordCtrl.text.trim();
+
+                if (isEdit) {
+                  usersBloc.add(
+                    UpdateUserRequested(
+                      id: user.id,
+                      fullName: fn.isNotEmpty ? fn : user.fullName,
+                      email: em.isNotEmpty ? em : user.email,
+                      phone: ph.isNotEmpty ? ph : user.phone,
+                      role: role,
+                      active: active,
+                      twoFactor: twoFactor,
+                      password: pw.isNotEmpty ? pw : null,
+                    ),
+                  );
+                } else {
+                  if (fn.isEmpty || un.isEmpty || pw.isEmpty) {
+                    // Shown inside the sheet: a SnackBar would sit behind it.
+                    setModalState(
+                      () => validationError = 'error_fields_required',
+                    );
+                    return;
+                  }
+                  usersBloc.add(
+                    CreateUserRequested(
+                      fullName: fn,
+                      username: un,
+                      email: em.isNotEmpty ? em : null,
+                      phone: ph.isNotEmpty ? ph : null,
+                      role: role,
+                      active: active,
+                      twoFactor: twoFactor,
+                      password: pw,
+                    ),
+                  );
+                }
+                Navigator.pop(sheetContext);
+              },
+              child: Text(
+                language.translate(isEdit ? 'common_save' : 'common_create'),
+              ),
+            ),
+          ),
+          if (isEdit) ...[
+            const SizedBox(height: 12),
             SizedBox(
               height: kLedgerModalButtonHeight,
-              child: ElevatedButton(
+              child: OutlinedButton.icon(
                 onPressed: () {
-                  final fn = fullNameCtrl.text.trim();
-                  final un = usernameCtrl.text.trim();
-                  final em = emailCtrl.text.trim();
-                  final ph = phoneCtrl.text.trim();
-                  final pw = passwordCtrl.text.trim();
-
-                  if (isEdit) {
-                    context.read<UsersBloc>().add(
-                      UpdateUserRequested(
-                        id: user.id,
-                        fullName: fn.isNotEmpty ? fn : user.fullName,
-                        email: em.isNotEmpty ? em : user.email,
-                        phone: ph.isNotEmpty ? ph : user.phone,
-                        role: role,
-                        active: active,
-                        twoFactor: twoFactor,
-                        password: pw.isNotEmpty ? pw : null,
-                      ),
-                    );
-                  } else {
-                    if (fn.isEmpty || un.isEmpty || pw.isEmpty) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            language.translate('error_fields_required'),
-                          ),
-                          backgroundColor: colors.accentRed,
-                        ),
-                      );
-                      return;
-                    }
-                    context.read<UsersBloc>().add(
-                      CreateUserRequested(
-                        fullName: fn,
-                        username: un,
-                        email: em.isNotEmpty ? em : null,
-                        phone: ph.isNotEmpty ? ph : null,
-                        role: role,
-                        active: active,
-                        twoFactor: twoFactor,
-                        password: pw,
-                      ),
-                    );
-                  }
-                  Navigator.pop(context);
+                  Navigator.pop(sheetContext);
+                  if (!context.mounted) return;
+                  _confirmDelete(context, usersBloc, user.id);
                 },
-                child: Text(
-                  language.translate(isEdit ? 'common_save' : 'common_create'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: colors.accentRed,
+                  side: BorderSide(
+                    color: colors.accentRed.withValues(alpha: 0.5),
+                  ),
                 ),
+                icon: const Icon(TablerIcons.trash, size: 18),
+                label: Text(language.translate('common_delete')),
               ),
             ),
-            if (isEdit) ...[
-              const SizedBox(height: 12),
-              SizedBox(
-                height: kLedgerModalButtonHeight,
-                child: OutlinedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _confirmDelete(context, user.id);
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: colors.accentRed,
-                    side: BorderSide(
-                      color: colors.accentRed.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  icon: const Icon(TablerIcons.trash, size: 18),
-                  label: Text(language.translate('common_delete')),
-                ),
-              ),
-            ],
           ],
-        );
-      },
-    );
-  } finally {
-    fullNameCtrl.dispose();
-    usernameCtrl.dispose();
-    emailCtrl.dispose();
-    phoneCtrl.dispose();
-    passwordCtrl.dispose();
-  }
+        ],
+      );
+    },
+  );
 }

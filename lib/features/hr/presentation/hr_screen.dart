@@ -16,7 +16,6 @@ import '../../../core/localization/locale_number_format.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../../../core/theme/ledger_buttons.dart';
-import '../../../core/theme/ledger_layout.dart';
 import '../../../core/theme/theme_extensions.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../features/auth/bloc/auth_bloc.dart';
@@ -102,7 +101,6 @@ class HrScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    context.watch<LanguageCubit>();
     return BlocProvider<HrBloc>(
       create: (context) =>
           HrBloc(context.read<HrRepository>())
@@ -160,10 +158,18 @@ class _HrViewState extends State<HrView> with HrExtraTabsMixin {
     _pickerYear = int.parse(_selectedPeriod.split('-')[0]);
   }
 
-  Future<void> _refreshHr(BuildContext context) {
+  Future<void> _refreshHr(BuildContext context) async {
     final bloc = context.read<HrBloc>();
     bloc.add(LoadHrData(_selectedPeriod, forceRefresh: true));
-    return bloc.stream.firstWhere((s) => s is! HrLoading);
+    try {
+      // Wait for the refresh to actually finish: the first emission is the
+      // same data flagged `isRefreshing`, which must not stop the spinner.
+      await bloc.stream
+          .firstWhere((s) => s is HrError || (s is HrLoaded && !s.isRefreshing))
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      // Timeout / closed bloc: just stop the indicator.
+    }
   }
 
   String _formatPeriod(String period, LanguageCubit language) {
@@ -356,13 +362,12 @@ class _HrViewState extends State<HrView> with HrExtraTabsMixin {
   Widget _buildInlineMonthPicker(LanguageCubit language) {
     final colors = context.colors;
     final textStyles = context.textStyles;
-    final currentMonth = int.parse(_selectedPeriod.split('-')[1]);
-    final currentYear = int.parse(_selectedPeriod.split('-')[0]);
 
     return Container(
-      color: colors.surface,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      // `color` and `decoration` together throw an AssertionError.
       decoration: BoxDecoration(
+        color: colors.surface,
         border: Border(bottom: BorderSide(color: colors.border)),
       ),
       child: Column(
@@ -410,55 +415,59 @@ class _HrViewState extends State<HrView> with HrExtraTabsMixin {
             ],
           ),
           const SizedBox(height: 10),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 4,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              childAspectRatio: context.layout.gridChildAspect(2.2),
+          // 12 fixed cells: plain rows avoid a shrink-wrapped GridView's
+          // extra layout pass and never clip at large text scales.
+          for (var row = 0; row < 3; row++) ...[
+            if (row > 0) const SizedBox(height: 8),
+            Row(
+              children: [
+                for (var col = 0; col < 4; col++) ...[
+                  if (col > 0) const SizedBox(width: 8),
+                  Expanded(child: _buildMonthCell(language, row * 4 + col)),
+                ],
+              ],
             ),
-            itemCount: 12,
-            itemBuilder: (context, index) {
-              final monthIdx = index + 1;
-              final isSelected =
-                  currentMonth == monthIdx && currentYear == _pickerYear;
-
-              return GestureDetector(
-                onTap: () {
-                  final newPeriod =
-                      '$_pickerYear-${monthIdx.toString().padLeft(2, '0')}';
-                  setState(() {
-                    _selectedPeriod = newPeriod;
-                    _isMonthPickerExpanded = false;
-                  });
-                  context.read<HrBloc>().add(LoadHrData(newPeriod));
-                },
-                child: Container(
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: isSelected ? colors.brand : colors.surfaceNested,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: isSelected ? colors.brand : colors.border,
-                    ),
-                  ),
-                  child: Text(
-                    language.translate(_shortMonthKeys[index]),
-                    style: textStyles.captionSans.copyWith(
-                      color: isSelected ? colors.surface : colors.textPrimary,
-                      fontWeight: isSelected
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      fontSize: 13,
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
+          ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildMonthCell(LanguageCubit language, int index) {
+    final colors = context.colors;
+    final textStyles = context.textStyles;
+    final currentMonth = int.parse(_selectedPeriod.split('-')[1]);
+    final currentYear = int.parse(_selectedPeriod.split('-')[0]);
+    final monthIdx = index + 1;
+    final isSelected = currentMonth == monthIdx && currentYear == _pickerYear;
+
+    return GestureDetector(
+      onTap: () {
+        final newPeriod = '$_pickerYear-${monthIdx.toString().padLeft(2, '0')}';
+        setState(() {
+          _selectedPeriod = newPeriod;
+          _isMonthPickerExpanded = false;
+        });
+        context.read<HrBloc>().add(LoadHrData(newPeriod));
+      },
+      child: Container(
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        decoration: BoxDecoration(
+          color: isSelected ? colors.brand : colors.surfaceNested,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: isSelected ? colors.brand : colors.border),
+        ),
+        child: Text(
+          language.translate(_shortMonthKeys[index]),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: textStyles.captionSans.copyWith(
+            color: isSelected ? colors.surface : colors.textPrimary,
+            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+            fontSize: 13,
+          ),
+        ),
       ),
     );
   }
@@ -1143,27 +1152,57 @@ class _HrSectionScreenState extends State<HrSectionScreen>
           child: Container(height: 1, color: colors.border),
         ),
       ),
-      floatingActionButton: canWrite ? _buildSectionFab(context, locale) : null,
+      floatingActionButton: canWrite
+          ? BlocBuilder<HrBloc, HrState>(
+              buildWhen: (previous, current) =>
+                  previous.runtimeType != current.runtimeType ||
+                  (previous is HrLoaded &&
+                      current is HrLoaded &&
+                      (previous.employees != current.employees ||
+                          previous.period != current.period)),
+              builder: (context, _) =>
+                  _buildSectionFab(context, locale) ?? const SizedBox.shrink(),
+            )
+          : null,
       body: BlocBuilder<HrBloc, HrState>(
         buildWhen: (previous, current) {
           if (previous.runtimeType != current.runtimeType) return true;
           if (previous is HrLoaded && current is HrLoaded) {
+            // Loading flags must rebuild too, otherwise a failed section
+            // load leaves the shimmer on screen forever.
+            if (previous.sectionLoading != current.sectionLoading ||
+                previous.isRefreshing != current.isRefreshing) {
+              return true;
+            }
             return switch (widget.section) {
-              HrNavSection.staff => previous.employees != current.employees,
-              HrNavSection.org => previous.orgChart != current.orgChart,
+              HrNavSection.staff =>
+                previous.employees != current.employees ||
+                    previous.archivedEmployees != current.archivedEmployees ||
+                    previous.archivedLoading != current.archivedLoading,
+              HrNavSection.org =>
+                previous.orgChart != current.orgChart ||
+                    previous.orgLoaded != current.orgLoaded,
               HrNavSection.attendance =>
-                previous.attendance != current.attendance,
+                previous.attendance != current.attendance ||
+                    previous.attendanceLoaded != current.attendanceLoaded,
               HrNavSection.kpi =>
                 previous.kpiRecords != current.kpiRecords ||
                     previous.kpiAlerts != current.kpiAlerts,
               HrNavSection.salary =>
                 previous.salaryRecords != current.salaryRecords,
               HrNavSection.recruitment =>
-                previous.candidates != current.candidates,
+                previous.candidates != current.candidates ||
+                    previous.candidatesLoaded != current.candidatesLoaded,
               HrNavSection.nineBox =>
-                previous.evaluations != current.evaluations,
-              HrNavSection.contracts => previous.contracts != current.contracts,
-              HrNavSection.movement => previous.movement != current.movement,
+                previous.evaluations != current.evaluations ||
+                    previous.evaluationsLoaded != current.evaluationsLoaded ||
+                    previous.employees != current.employees,
+              HrNavSection.contracts =>
+                previous.contracts != current.contracts ||
+                    previous.contractsLoaded != current.contractsLoaded,
+              HrNavSection.movement =>
+                previous.movement != current.movement ||
+                    previous.movementLoaded != current.movementLoaded,
             };
           }
           return true;
@@ -1201,7 +1240,15 @@ class _HrSectionScreenState extends State<HrSectionScreen>
             };
           }
 
-          return const SizedBox();
+          if (state is HrError) {
+            return _HrSectionError(
+              message: state.message,
+              onRetry: () =>
+                  context.read<HrBloc>().add(LoadHrData(widget.period)),
+            );
+          }
+
+          return const LedgerListShimmer(itemCount: 6);
         },
       ),
     );
@@ -1252,6 +1299,42 @@ class _HrSectionScreenState extends State<HrSectionScreen>
       onPressed: action,
       icon: icon,
       label: label,
+    );
+  }
+}
+
+class _HrSectionError extends StatelessWidget {
+  final String message;
+  final VoidCallback onRetry;
+
+  const _HrSectionError({required this.message, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final textStyles = context.textStyles;
+    final locale = context.watch<LanguageCubit>();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(TablerIcons.alert_circle, size: 40, color: colors.accentRed),
+            const SizedBox(height: 16),
+            Text(
+              locale.translateMessage(message),
+              style: textStyles.bodySans,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: onRetry,
+              child: Text(locale.translate('common_retry')),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -31,6 +31,12 @@ class HrLoaded extends HrState {
   final bool movementLoaded;
   final bool sectionLoading;
 
+  /// Archived staff live behind a separate API filter; they load lazily when
+  /// the "Archive" filter is opened so active-only views never see them.
+  final List<Employee> archivedEmployees;
+  final bool archivedLoaded;
+  final bool archivedLoading;
+
   final String? errorMessage;
   final String? successMessage;
   final bool isRefreshing;
@@ -54,6 +60,9 @@ class HrLoaded extends HrState {
     this.movement,
     this.movementLoaded = false,
     this.sectionLoading = false,
+    this.archivedEmployees = const [],
+    this.archivedLoaded = false,
+    this.archivedLoading = false,
     this.errorMessage,
     this.successMessage,
     this.isRefreshing = false,
@@ -78,6 +87,9 @@ class HrLoaded extends HrState {
     MovementReport? movement,
     bool? movementLoaded,
     bool? sectionLoading,
+    List<Employee>? archivedEmployees,
+    bool? archivedLoaded,
+    bool? archivedLoading,
     String? errorMessage,
     String? successMessage,
     bool clearError = false,
@@ -103,6 +115,9 @@ class HrLoaded extends HrState {
       movement: movement ?? this.movement,
       movementLoaded: movementLoaded ?? this.movementLoaded,
       sectionLoading: sectionLoading ?? this.sectionLoading,
+      archivedEmployees: archivedEmployees ?? this.archivedEmployees,
+      archivedLoaded: archivedLoaded ?? this.archivedLoaded,
+      archivedLoading: archivedLoading ?? this.archivedLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       successMessage: clearSuccess
           ? null
@@ -131,6 +146,9 @@ class HrLoaded extends HrState {
     movement,
     movementLoaded,
     sectionLoading,
+    archivedEmployees,
+    archivedLoaded,
+    archivedLoading,
     errorMessage,
     successMessage,
     isRefreshing,

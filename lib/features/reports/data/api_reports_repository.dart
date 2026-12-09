@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import '../../../core/error/app_failure.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/user_facing_error.dart';
 import '../domain/report_models.dart';
@@ -32,7 +33,9 @@ class ApiReportsRepository implements ReportsRepository {
           .map((e) => DailyReport.fromJson(Map<String, dynamic>.from(e)))
           .toList(growable: false);
     } catch (e) {
-      throw userFacingError(e, fallback: ErrorKeys.loadFailed);
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
     }
   }
 
@@ -49,7 +52,9 @@ class ApiReportsRepository implements ReportsRepository {
       }
       return DailyReport.fromJson(Map<String, dynamic>.from(data));
     } catch (e) {
-      throw userFacingError(e, fallback: ErrorKeys.saveFailed);
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
     }
   }
 
@@ -67,7 +72,9 @@ class ApiReportsRepository implements ReportsRepository {
       }
       return DailyReport.fromJson(Map<String, dynamic>.from(data));
     } catch (e) {
-      throw userFacingError(e, fallback: ErrorKeys.saveFailed);
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
     }
   }
 
@@ -77,7 +84,9 @@ class ApiReportsRepository implements ReportsRepository {
     try {
       await _dio.delete('/reports/daily/$id');
     } catch (e) {
-      throw userFacingError(e, fallback: ErrorKeys.saveFailed);
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
     }
   }
 
@@ -97,7 +106,9 @@ class ApiReportsRepository implements ReportsRepository {
       }
       return Uint8List.fromList(bytes);
     } catch (e) {
-      throw userFacingError(e, fallback: ErrorKeys.loadFailed);
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
     }
   }
 }

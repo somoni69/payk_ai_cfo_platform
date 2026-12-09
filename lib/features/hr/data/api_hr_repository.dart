@@ -12,6 +12,9 @@ import '../../../core/error/app_failure.dart';
 class ApiHrRepository implements HrRepository {
   final ApiClient _apiClient = ApiClient();
   final _employeesCache = ExpiringRequestCache<List<Employee>>();
+  // Archived staff are a different query: never serve them from (or into)
+  // the active-employees cache.
+  final _archivedEmployeesCache = ExpiringRequestCache<List<Employee>>();
   final _kpiCaches = BoundedPeriodRequestCache<List<KpiAlert>>(capacity: 8);
   final _kpiRecordsCaches = BoundedPeriodRequestCache<List<KpiRecord>>(
     capacity: 8,
@@ -38,10 +41,15 @@ class ApiHrRepository implements HrRepository {
   Future<List<Employee>> getEmployees({
     bool forceRefresh = false,
     bool archived = false,
-  }) => _employeesCache.get(
+  }) => (archived ? _archivedEmployeesCache : _employeesCache).get(
     () => _fetchEmployees(archived: archived),
     forceRefresh: forceRefresh,
   );
+
+  void _invalidateEmployees() {
+    _employeesCache.invalidate();
+    _archivedEmployeesCache.invalidate();
+  }
 
   Future<List<Employee>> _fetchEmployees({bool archived = false}) async {
     try {
@@ -76,9 +84,9 @@ class ApiHrRepository implements HrRepository {
       isArchived: map['is_archived'] == true,
       departmentName: map['department_name']?.toString(),
       managerName: map['manager_name']?.toString(),
-      createdAt: DateTime.parse(
-        map['created_at'] ?? DateTime.now().toIso8601String(),
-      ),
+      createdAt:
+          DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+          DateTime.now(),
       hireDate: map['hire_date'] != null
           ? DateTime.tryParse(map['hire_date'].toString())
           : null,
@@ -303,6 +311,9 @@ class ApiHrRepository implements HrRepository {
       await _apiClient.dio.delete(
         '/hr/kpi/${_requirePositiveId(kpiId, 'kpiId')}',
       );
+      // The KPI's period is unknown here: drop every cached KPI view.
+      _kpiRecordsCaches.invalidateAll();
+      _kpiCaches.invalidateAll();
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),
@@ -436,7 +447,7 @@ class ApiHrRepository implements HrRepository {
         data: payload,
       );
       final map = response.data as Map<String, dynamic>;
-      _employeesCache.invalidate();
+      _invalidateEmployees();
 
       return _mapEmployee(map);
     } catch (e) {
@@ -485,7 +496,7 @@ class ApiHrRepository implements HrRepository {
         '/hr/employees/${_requirePositiveId(employee.id, 'employeeId')}',
         data: payload,
       );
-      _employeesCache.invalidate();
+      _invalidateEmployees();
       return _mapEmployee(Map<String, dynamic>.from(response.data as Map));
     } catch (e) {
       throw RepositoryFailure(
@@ -500,7 +511,7 @@ class ApiHrRepository implements HrRepository {
       await _apiClient.dio.delete(
         '/hr/employees/${_requirePositiveId(employeeId, 'employeeId')}',
       );
-      _employeesCache.invalidate();
+      _invalidateEmployees();
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),
@@ -514,7 +525,7 @@ class ApiHrRepository implements HrRepository {
       await _apiClient.dio.post(
         '/hr/employees/${_requirePositiveId(employeeId, 'employeeId')}/block',
       );
-      _employeesCache.invalidate();
+      _invalidateEmployees();
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),
@@ -528,7 +539,7 @@ class ApiHrRepository implements HrRepository {
       await _apiClient.dio.post(
         '/hr/employees/${_requirePositiveId(employeeId, 'employeeId')}/unblock',
       );
-      _employeesCache.invalidate();
+      _invalidateEmployees();
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),
@@ -542,7 +553,7 @@ class ApiHrRepository implements HrRepository {
       await _apiClient.dio.post(
         '/hr/employees/${_requirePositiveId(employeeId, 'employeeId')}/archive',
       );
-      _employeesCache.invalidate();
+      _invalidateEmployees();
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),
@@ -556,7 +567,7 @@ class ApiHrRepository implements HrRepository {
       await _apiClient.dio.post(
         '/hr/employees/${_requirePositiveId(employeeId, 'employeeId')}/restore',
       );
-      _employeesCache.invalidate();
+      _invalidateEmployees();
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),
@@ -568,7 +579,7 @@ class ApiHrRepository implements HrRepository {
   Future<int> syncIikoEmployees() async {
     try {
       final response = await _apiClient.dio.post('/hr/employees/sync-iiko');
-      _employeesCache.invalidate();
+      _invalidateEmployees();
       final data = response.data;
       if (data is Map && data['records'] is num) {
         return (data['records'] as num).toInt();
@@ -1154,4 +1165,10 @@ class BoundedPeriodRequestCache<T> {
   }
 
   void invalidate(String period) => _caches[period]?.invalidate();
+
+  void invalidateAll() {
+    for (final cache in _caches.values) {
+      cache.invalidate();
+    }
+  }
 }

@@ -1,3 +1,4 @@
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -12,16 +13,28 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     on<AskWhatIfRequested>(_onAskWhatIfRequested);
     on<GenerateMarketingIdeasRequested>(_onGenerateMarketingIdeasRequested);
     on<LoadStrategicAnalyses>(_onLoadStrategicAnalyses);
-    on<GenerateStrategicAnalysis>(_onGenerateStrategicAnalysis);
-    on<LoadMacroIndicators>(_onLoadMacro);
-    on<LoadScenarios>(_onLoadScenarios);
-    on<GenerateScenariosRequested>(_onGenerateScenarios);
-    on<DeleteAnalysisRequested>(_onDeleteAnalysis);
-    on<DeleteScenarioRequested>(_onDeleteScenario);
-    on<CreateMacroIndicatorRequested>(_onCreateMacro);
-    on<DeleteMacroIndicatorRequested>(_onDeleteMacro);
-    on<LoadDailySummary>(_onLoadSummary);
-    on<LoadNews>(_onLoadNews);
+    on<GenerateStrategicAnalysis>(
+      _onGenerateStrategicAnalysis,
+      transformer: sequential(),
+    );
+    on<LoadMacroIndicators>(_onLoadMacro, transformer: restartable());
+    on<LoadScenarios>(_onLoadScenarios, transformer: restartable());
+    on<GenerateScenariosRequested>(
+      _onGenerateScenarios,
+      transformer: sequential(),
+    );
+    on<DeleteAnalysisRequested>(_onDeleteAnalysis, transformer: sequential());
+    on<DeleteScenarioRequested>(_onDeleteScenario, transformer: sequential());
+    on<CreateMacroIndicatorRequested>(
+      _onCreateMacro,
+      transformer: sequential(),
+    );
+    on<DeleteMacroIndicatorRequested>(
+      _onDeleteMacro,
+      transformer: sequential(),
+    );
+    on<LoadDailySummary>(_onLoadSummary, transformer: restartable());
+    on<LoadNews>(_onLoadNews, transformer: restartable());
   }
 
   final StrategyRepository _repository;
@@ -34,7 +47,9 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
   ) async {
     emit(state.copyWith(isWhatIfLoading: true, clearError: true));
     try {
-      final result = await _repository.askWhatIf(event.question);
+      final result = await _trackCancellable(
+        _repository.askWhatIf(event.question),
+      );
       if (emit.isDone) return;
       emit(state.copyWith(isWhatIfLoading: false, whatIfAnswer: result.answer));
     } catch (error) {
@@ -42,8 +57,10 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
       emit(
         state.copyWith(
           isWhatIfLoading: false,
-          errorMessage:
-              'Не удалось выполнить AI-сценарий. Проверьте соединение.',
+          errorMessage: _errorFor(
+            error,
+            'Не удалось выполнить AI-сценарий. Проверьте соединение.',
+          ),
         ),
       );
     }
@@ -55,7 +72,9 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
   ) async {
     emit(state.copyWith(isMarketingLoading: true, clearError: true));
     try {
-      final result = await _repository.generateAiIdeas(event.prompt);
+      final result = await _trackCancellable(
+        _repository.generateAiIdeas(event.prompt),
+      );
       if (emit.isDone) return;
       emit(
         state.copyWith(isMarketingLoading: false, marketingIdeas: result.ideas),
@@ -65,7 +84,10 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
       emit(
         state.copyWith(
           isMarketingLoading: false,
-          errorMessage: 'Не удалось получить AI-идеи. Проверьте соединение.',
+          errorMessage: _errorFor(
+            error,
+            'Не удалось получить AI-идеи. Проверьте соединение.',
+          ),
         ),
       );
     }
@@ -78,7 +100,8 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     final generation = ++_analysisGeneration;
     emit(state.copyWith(isAnalysisLoading: true, clearError: true));
 
-    var request = _analysisRequests[event.type];
+    // A forced refresh must not reuse an older (possibly cached) request.
+    var request = event.forceRefresh ? null : _analysisRequests[event.type];
     if (request == null) {
       request = _repository.getAnalyses(
         event.type,
@@ -97,13 +120,15 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
           latestAnalysis: result.firstOrNull,
         ),
       );
-    } catch (_) {
+    } catch (error) {
       if (generation != _analysisGeneration || emit.isDone) return;
       emit(
         state.copyWith(
           isAnalysisLoading: false,
-          errorMessage:
-              'Не удалось загрузить стратегический анализ. Повторите попытку.',
+          errorMessage: _errorFor(
+            error,
+            'Не удалось загрузить стратегический анализ. Повторите попытку.',
+          ),
         ),
       );
     } finally {
@@ -122,9 +147,8 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
   ) async {
     emit(state.copyWith(isGeneratingAnalysis: true, clearError: true));
     try {
-      final result = await _repository.generateAnalysis(
-        event.type,
-        event.period,
+      final result = await _trackCancellable(
+        _repository.generateAnalysis(event.type, event.period),
       );
       if (emit.isDone) return;
       final updatedList = List<StrategicAnalysis>.from(state.analyses)
@@ -143,8 +167,10 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
       emit(
         state.copyWith(
           isGeneratingAnalysis: false,
-          errorMessage:
-              'Не удалось сгенерировать анализ. Проверьте соединение.',
+          errorMessage: _errorFor(
+            error,
+            'Не удалось сгенерировать анализ. Проверьте соединение.',
+          ),
         ),
       );
     }
@@ -158,14 +184,16 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     emit(state.copyWith(isMacroLoading: true, clearError: true));
     try {
       final rows = await _repository.getMacroIndicators();
+      if (emit.isDone) return;
       emit(
         state.copyWith(macro: rows, macroLoaded: true, isMacroLoading: false),
       );
-    } catch (_) {
+    } catch (error) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isMacroLoading: false,
-          errorMessage: ErrorKeys.loadFailed,
+          errorMessage: userFacingError(error, fallback: ErrorKeys.loadFailed),
         ),
       );
     }
@@ -179,6 +207,7 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     emit(state.copyWith(isScenariosLoading: true, clearError: true));
     try {
       final rows = await _repository.getScenarios(quarter: event.quarter);
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           scenarios: rows,
@@ -186,11 +215,12 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
           isScenariosLoading: false,
         ),
       );
-    } catch (_) {
+    } catch (error) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isScenariosLoading: false,
-          errorMessage: ErrorKeys.loadFailed,
+          errorMessage: userFacingError(error, fallback: ErrorKeys.loadFailed),
         ),
       );
     }
@@ -203,6 +233,7 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     emit(state.copyWith(isScenariosLoading: true, clearError: true));
     try {
       final rows = await _repository.generateScenarios(event.quarter);
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           scenarios: rows,
@@ -210,11 +241,12 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
           isScenariosLoading: false,
         ),
       );
-    } catch (_) {
+    } catch (error) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isScenariosLoading: false,
-          errorMessage: ErrorKeys.loadFailed,
+          errorMessage: userFacingError(error, fallback: ErrorKeys.loadFailed),
         ),
       );
     }
@@ -227,6 +259,7 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     emit(state.copyWith(clearError: true));
     try {
       await _repository.deleteAnalysis(event.id);
+      if (emit.isDone) return;
       final remaining = state.analyses
           .where((analysis) => analysis.id != event.id)
           .toList();
@@ -237,8 +270,13 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
           clearLatestAnalysis: remaining.isEmpty,
         ),
       );
-    } catch (_) {
-      emit(state.copyWith(errorMessage: ErrorKeys.saveFailed));
+    } catch (error) {
+      if (emit.isDone) return;
+      emit(
+        state.copyWith(
+          errorMessage: userFacingError(error, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -249,6 +287,7 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     emit(state.copyWith(clearError: true));
     try {
       await _repository.deleteScenario(event.id);
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           scenarios: state.scenarios
@@ -256,8 +295,13 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
               .toList(),
         ),
       );
-    } catch (_) {
-      emit(state.copyWith(errorMessage: ErrorKeys.saveFailed));
+    } catch (error) {
+      if (emit.isDone) return;
+      emit(
+        state.copyWith(
+          errorMessage: userFacingError(error, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -272,6 +316,7 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
         value: event.value,
         unit: event.unit,
       );
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isMacroLoading: false,
@@ -279,11 +324,12 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
           macro: [created, ...state.macro],
         ),
       );
-    } catch (_) {
+    } catch (error) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isMacroLoading: false,
-          errorMessage: ErrorKeys.saveFailed,
+          errorMessage: userFacingError(error, fallback: ErrorKeys.saveFailed),
         ),
       );
     }
@@ -296,13 +342,19 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     emit(state.copyWith(clearError: true));
     try {
       await _repository.deleteMacroIndicator(event.id);
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           macro: state.macro.where((item) => item.id != event.id).toList(),
         ),
       );
-    } catch (_) {
-      emit(state.copyWith(errorMessage: ErrorKeys.saveFailed));
+    } catch (error) {
+      if (emit.isDone) return;
+      emit(
+        state.copyWith(
+          errorMessage: userFacingError(error, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -314,6 +366,7 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     emit(state.copyWith(isSummaryLoading: true, clearError: true));
     try {
       final summary = await _repository.getDailySummary();
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           dailySummary: summary,
@@ -321,11 +374,12 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
           isSummaryLoading: false,
         ),
       );
-    } catch (_) {
+    } catch (error) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isSummaryLoading: false,
-          errorMessage: ErrorKeys.loadFailed,
+          errorMessage: userFacingError(error, fallback: ErrorKeys.loadFailed),
         ),
       );
     }
@@ -336,14 +390,35 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
     emit(state.copyWith(isNewsLoading: true, clearError: true));
     try {
       final news = await _repository.getNews();
+      if (emit.isDone) return;
       emit(state.copyWith(news: news, newsLoaded: true, isNewsLoading: false));
-    } catch (_) {
+    } catch (error) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isNewsLoading: false,
-          errorMessage: ErrorKeys.loadFailed,
+          errorMessage: userFacingError(error, fallback: ErrorKeys.loadFailed),
         ),
       );
+    }
+  }
+
+  /// A precise infrastructure key (offline, timeout, forbidden…) when there
+  /// is one; otherwise the feature-specific [fallback] text, which is
+  /// localized at runtime.
+  String _errorFor(Object error, String fallback) {
+    final key = userFacingError(error);
+    return key == ErrorKeys.generic ? fallback : key;
+  }
+
+  int _pendingCancellable = 0;
+
+  Future<T> _trackCancellable<T>(Future<T> request) async {
+    _pendingCancellable++;
+    try {
+      return await request;
+    } finally {
+      _pendingCancellable--;
     }
   }
 
@@ -353,7 +428,9 @@ class StrategyBloc extends Bloc<StrategyEvent, StrategyState> {
   @override
   Future<void> close() {
     final repository = _repository;
-    if (repository is CancellableStrategyRepository) {
+    // Shared repository: cancel only this bloc's own in-flight AI requests.
+    if (_pendingCancellable > 0 &&
+        repository is CancellableStrategyRepository) {
       (repository as CancellableStrategyRepository).cancelPendingRequests();
     }
     return super.close();

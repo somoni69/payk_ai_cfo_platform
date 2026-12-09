@@ -161,20 +161,25 @@ class _ShellScaffold extends StatelessWidget {
         context.read<DashboardBloc>().add(
           const LoadDashboardData(forceRefresh: true, clearCache: true),
         );
-        context.read<CashBloc>().add(const LoadCashData());
-        context.read<WarehouseBloc>().add(LoadWarehouseData());
-        context.read<TasksBloc>().add(const LoadTasks(forceRefresh: true));
+        context.read<CashBloc>().add(const LoadCashData(resetFilters: true));
+        context.read<WarehouseBloc>().add(
+          const LoadWarehouseData(clearCache: true),
+        );
+        context.read<TasksBloc>().add(
+          const LoadTasks(forceRefresh: true, clearCache: true),
+        );
         context.read<PermissionsCubit>().load();
       },
       child: LedgerAiAssistantHost(
         child: Builder(
           builder: (context) {
             final path = GoRouterState.of(context).uri.path;
-            final auth = context.watch<AuthBloc>().state;
-            final ownerAtRoot =
-                auth is AuthAuthenticated &&
-                auth.role == UserRole.owner &&
-                auth.storeId == null;
+            final ownerAtRoot = context.select<AuthBloc, bool>((bloc) {
+              final auth = bloc.state;
+              return auth is AuthAuthenticated &&
+                  auth.role == UserRole.owner &&
+                  auth.storeId == null;
+            });
             // В корне сети «Ещё» — меню настроек, а не вкладка.
             final showBar =
                 !ownerAtRoot && (path == '/more' || !path.startsWith('/more/'));

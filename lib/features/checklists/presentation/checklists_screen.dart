@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../features/branches/domain/branch_models.dart';
 import '../../../features/branches/domain/branches_repository.dart';
+import '../../../core/observability/app_error_reporter.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/theme/ledger_buttons.dart';
 import '../../../core/theme/theme_extensions.dart';
@@ -44,6 +47,98 @@ void _openChecklistSection(BuildContext context, ChecklistSection section) {
       ),
     ),
   );
+}
+
+/// Pull-to-refresh: spins until the reload actually settles (bounded).
+Future<void> _refreshChecklists(BuildContext context) async {
+  final completion = Completer<void>();
+  context.read<ChecklistsBloc>().add(
+    LoadChecklists(forceRefresh: true, completion: completion),
+  );
+  try {
+    await completion.future.timeout(const Duration(seconds: 15));
+  } catch (_) {
+    // Timeout: stop the indicator; the state shows the outcome.
+  }
+}
+
+Future<void> _openRegulation(String raw) async {
+  final uri = Uri.tryParse(raw);
+  if (uri == null) return;
+  try {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    // No app can open the link: nothing else to do.
+  }
+}
+
+class _ChecklistsErrorView extends StatelessWidget {
+  final String message;
+  const _ChecklistsErrorView({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final textStyles = context.textStyles;
+    final locale = context.watch<LanguageCubit>();
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(TablerIcons.alert_circle, size: 40, color: colors.accentRed),
+            const SizedBox(height: 16),
+            Text(
+              locale.translateMessage(message),
+              style: textStyles.bodySans,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: () => context.read<ChecklistsBloc>().add(
+                const LoadChecklists(forceRefresh: true),
+              ),
+              child: Text(locale.translate('common_retry')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shows mutation results (success toasts and errors on top of loaded data).
+class _ChecklistsActionListener extends StatelessWidget {
+  final Widget child;
+  const _ChecklistsActionListener({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return BlocListener<ChecklistsBloc, ChecklistsState>(
+      listenWhen: (previous, current) =>
+          current is ChecklistsLoaded &&
+          current.actionMessage != null &&
+          (previous is! ChecklistsLoaded ||
+              previous.actionNonce != current.actionNonce),
+      listener: (context, state) {
+        final loaded = state as ChecklistsLoaded;
+        final locale = context.read<LanguageCubit>();
+        final colors = context.colors;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text(locale.translateMessage(loaded.actionMessage!)),
+              backgroundColor: loaded.actionIsError
+                  ? colors.accentRed
+                  : colors.accentGreen,
+            ),
+          );
+      },
+      child: child,
+    );
+  }
 }
 
 class ChecklistsScreen extends StatelessWidget {
@@ -97,19 +192,23 @@ class _ChecklistsViewState extends State<ChecklistsView> {
           child: Container(height: 1, color: colors.border),
         ),
       ),
-      body: BlocBuilder<ChecklistsBloc, ChecklistsState>(
-        builder: (context, state) {
-          if (state is ChecklistsLoading) {
+      // The hub stays mounted under the section screens, so one listener
+      // here covers every mutation result without duplicate SnackBars.
+      body: _ChecklistsActionListener(
+        child: BlocBuilder<ChecklistsBloc, ChecklistsState>(
+          builder: (context, state) {
+            if (state is ChecklistsLoading) {
+              return const ChecklistsOverviewShimmer();
+            }
+            if (state is ChecklistsError) {
+              return _ChecklistsErrorView(message: state.message);
+            }
+            if (state is ChecklistsLoaded) {
+              return _buildChecklistsOverviewHub(context, state, canManage);
+            }
             return const ChecklistsOverviewShimmer();
-          }
-          if (state is ChecklistsError) {
-            return Center(child: Text(state.message));
-          }
-          if (state is ChecklistsLoaded) {
-            return _buildChecklistsOverviewHub(context, state, canManage);
-          }
-          return const SizedBox.shrink();
-        },
+          },
+        ),
       ),
     );
   }
@@ -137,11 +236,7 @@ class _ChecklistsViewState extends State<ChecklistsView> {
     final overallProgress = totalItems > 0 ? (totalDone / totalItems) : 1.0;
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<ChecklistsBloc>().add(
-          const LoadChecklists(forceRefresh: true),
-        );
-      },
+      onRefresh: () => _refreshChecklists(context),
       child: ListView(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         children: [
@@ -617,8 +712,14 @@ class ChecklistSectionScreen extends StatelessWidget {
               ),
             };
           }
+          if (state is ChecklistsError) {
+            return _ChecklistsErrorView(message: state.message);
+          }
           if (state is! ChecklistsLoaded) {
-            return const SizedBox.shrink();
+            return const Padding(
+              padding: EdgeInsets.all(16),
+              child: LedgerListShimmer(itemCount: 4),
+            );
           }
 
           return switch (section) {
@@ -660,11 +761,7 @@ class ChecklistSectionScreen extends StatelessWidget {
     }
 
     return RefreshIndicator(
-      onRefresh: () async {
-        context.read<ChecklistsBloc>().add(
-          const LoadChecklists(forceRefresh: true),
-        );
-      },
+      onRefresh: () => _refreshChecklists(context),
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
         itemCount: runs.length,
@@ -731,10 +828,7 @@ class ChecklistSectionScreen extends StatelessWidget {
                   const SizedBox(height: 6),
                   InkWell(
                     onTap: () {
-                      final uri = Uri.tryParse(run.regulationUrl!);
-                      if (uri != null) {
-                        launchUrl(uri, mode: LaunchMode.externalApplication);
-                      }
+                      _openRegulation(run.regulationUrl!);
                     },
                     child: Text(
                       run.regulationName ??
@@ -865,107 +959,109 @@ class ChecklistSectionScreen extends StatelessWidget {
       );
     }
 
-    return ListView.separated(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
-      itemCount: templates.length,
-      separatorBuilder: (context, index) => const SizedBox(height: 12),
-      itemBuilder: (context, index) {
-        final t = templates[index];
-        return InkWell(
-          onTap: canManage
-              ? () => _showTemplateModal(context, template: t)
-              : null,
-          borderRadius: BorderRadius.circular(12),
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: colors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: colors.brand.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(8),
+    return RefreshIndicator(
+      onRefresh: () => _refreshChecklists(context),
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
+        itemCount: templates.length,
+        separatorBuilder: (context, index) => const SizedBox(height: 12),
+        itemBuilder: (context, index) {
+          final t = templates[index];
+          return InkWell(
+            onTap: canManage
+                ? () => _showTemplateModal(context, template: t)
+                : null,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: colors.brand.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Icon(
+                          TablerIcons.file_text,
+                          size: 20,
+                          color: colors.brand,
+                        ),
                       ),
-                      child: Icon(
-                        TablerIcons.file_text,
-                        size: 20,
-                        color: colors.brand,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              t.name,
+                              style: textStyles.bodySans.copyWith(
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14.5,
+                              ),
+                            ),
+                            Text(
+                              locale.translate(
+                                'checklists_tasks_count',
+                                params: {
+                                  'count': t.items.length,
+                                  'branch': t.branchName ?? '—',
+                                },
+                              ),
+                              style: textStyles.captionSans.copyWith(
+                                color: colors.textSecondary,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+                    ],
+                  ),
+                  if (t.regulationText != null &&
+                      t.regulationText!.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      t.regulationText!,
+                      style: textStyles.captionSans.copyWith(
+                        color: colors.textSecondary,
+                      ),
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            t.name,
-                            style: textStyles.bodySans.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14.5,
-                            ),
-                          ),
-                          Text(
-                            locale.translate(
-                              'checklists_tasks_count',
-                              params: {
-                                'count': t.items.length,
-                                'branch': t.branchName ?? '—',
-                              },
-                            ),
-                            style: textStyles.captionSans.copyWith(
-                              color: colors.textSecondary,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ],
+                  ],
+                  if (t.regulationUrl != null &&
+                      t.regulationUrl!.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    InkWell(
+                      onTap: () {
+                        _openRegulation(t.regulationUrl!);
+                      },
+                      child: Text(
+                        locale.translate('checklists_open_regulation'),
+                        style: textStyles.captionSans.copyWith(
+                          color: colors.brand,
+                          decoration: TextDecoration.underline,
+                        ),
                       ),
                     ),
                   ],
-                ),
-                if (t.regulationText != null &&
-                    t.regulationText!.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    t.regulationText!,
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                  ),
                 ],
-                if (t.regulationUrl != null && t.regulationUrl!.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  InkWell(
-                    onTap: () {
-                      final uri = Uri.tryParse(t.regulationUrl!);
-                      if (uri != null) {
-                        launchUrl(uri, mode: LaunchMode.externalApplication);
-                      }
-                    },
-                    child: Text(
-                      locale.translate('checklists_open_regulation'),
-                      style: textStyles.captionSans.copyWith(
-                        color: colors.brand,
-                        decoration: TextDecoration.underline,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -980,127 +1076,132 @@ class ChecklistSectionScreen extends StatelessWidget {
     final totalRuns = summary.length;
     final completedRuns = summary.where((r) => r.percent >= 100).length;
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
-      children: [
+    final header = <Widget>[
+      Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: colors.border),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceAround,
+          children: [
+            Column(
+              children: [
+                Text(
+                  '$totalRuns',
+                  style: textStyles.h1Sans.copyWith(
+                    color: colors.brand,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 24,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  locale.translate('checklists_total_shifts'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+            Container(width: 1, height: 40, color: colors.border),
+            Column(
+              children: [
+                Text(
+                  '$completedRuns',
+                  style: textStyles.h1Sans.copyWith(
+                    color: colors.accentGreen,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 24,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  locale.translate('checklists_fully_done'),
+                  style: textStyles.captionSans.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 14),
+      if (summary.isEmpty)
         Container(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             color: colors.surface,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: colors.border),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: [
-              Column(
-                children: [
-                  Text(
-                    '$totalRuns',
-                    style: textStyles.h1Sans.copyWith(
-                      color: colors.brand,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 24,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    locale.translate('checklists_total_shifts'),
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-              Container(width: 1, height: 40, color: colors.border),
-              Column(
-                children: [
-                  Text(
-                    '$completedRuns',
-                    style: textStyles.h1Sans.copyWith(
-                      color: colors.accentGreen,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 24,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    locale.translate('checklists_fully_done'),
-                    style: textStyles.captionSans.copyWith(
-                      color: colors.textSecondary,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+          alignment: Alignment.center,
+          child: Text(
+            locale.translate('checklists_summary_empty'),
+            style: textStyles.captionSans.copyWith(color: colors.textSecondary),
           ),
         ),
-        const SizedBox(height: 14),
-        if (summary.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: colors.border),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              locale.translate('checklists_summary_empty'),
-              style: textStyles.captionSans.copyWith(
-                color: colors.textSecondary,
-              ),
-            ),
-          )
-        else
-          ...summary.map(
-            (row) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: colors.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: colors.border),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            row.checklistName,
-                            style: textStyles.bodySans.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 14.5,
-                            ),
-                          ),
-                          if (row.branchName != null)
-                            Text(
-                              row.branchName!,
-                              style: textStyles.captionSans.copyWith(
-                                color: colors.textSecondary,
-                                fontSize: 12.5,
-                              ),
-                            ),
-                        ],
-                      ),
+    ];
+
+    Widget buildRow(ChecklistSummaryRow row) => Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: colors.border),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    row.checklistName,
+                    style: textStyles.bodySans.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14.5,
                     ),
+                  ),
+                  if (row.branchName != null)
                     Text(
-                      '${row.doneCount}/${row.totalCount} · ${row.percent.toStringAsFixed(0)}%',
-                      style: textStyles.bodyMono.copyWith(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 14,
-                        color: colors.brand,
+                      row.branchName!,
+                      style: textStyles.captionSans.copyWith(
+                        color: colors.textSecondary,
+                        fontSize: 12.5,
                       ),
                     ),
-                  ],
-                ),
+                ],
               ),
             ),
-          ),
-      ],
+            Text(
+              '${row.doneCount}/${row.totalCount} · ${row.percent.toStringAsFixed(0)}%',
+              style: textStyles.bodyMono.copyWith(
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
+                color: colors.brand,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    return RefreshIndicator(
+      onRefresh: () => _refreshChecklists(context),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
+        itemCount: header.length + summary.length,
+        itemBuilder: (context, index) => index < header.length
+            ? header[index]
+            : buildRow(summary[index - header.length]),
+      ),
     );
   }
 }
@@ -1110,45 +1211,40 @@ Future<void> _promptAddChecklistEntry(
   ChecklistRun run,
 ) async {
   final locale = context.read<LanguageCubit>();
+  final checklistsBloc = context.read<ChecklistsBloc>();
   final controller = TextEditingController();
-  try {
-    final text = await LedgerBottomSheet.show<String>(
-      context: context,
-      title: locale.translate('checklists_add_entry'),
-      builder: (sheetContext, setSheetState) {
-        return TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: InputDecoration(
-            labelText: locale.translate('checklists_entry_hint'),
-          ),
-          onSubmitted: (value) {
-            if (value.trim().isNotEmpty) {
-              Navigator.pop(sheetContext, value.trim());
-            }
-          },
-        );
-      },
-      footerBuilder: (sheetContext, setSheetState) {
-        return ElevatedButton(
-          onPressed: () {
-            final value = controller.text.trim();
-            if (value.isEmpty) return;
-            Navigator.pop(sheetContext, value);
-          },
-          child: Text(locale.translate('common_save')),
-        );
-      },
-    );
-    if (text != null && text.trim().isNotEmpty && context.mounted) {
-      context.read<ChecklistsBloc>().add(
-        AddEntryRequested(runId: run.id, text: text.trim()),
+  final text = await LedgerBottomSheet.show<String>(
+    context: context,
+    // Disposed once the sheet has left the tree (after its animation).
+    disposables: [controller],
+    title: locale.translate('checklists_add_entry'),
+    builder: (sheetContext, setSheetState) {
+      return TextField(
+        controller: controller,
+        autofocus: true,
+        decoration: InputDecoration(
+          labelText: locale.translate('checklists_entry_hint'),
+        ),
+        onSubmitted: (value) {
+          if (value.trim().isNotEmpty) {
+            Navigator.pop(sheetContext, value.trim());
+          }
+        },
       );
-    }
-  } finally {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      controller.dispose();
-    });
+    },
+    footerBuilder: (sheetContext, setSheetState) {
+      return ElevatedButton(
+        onPressed: () {
+          final value = controller.text.trim();
+          if (value.isEmpty) return;
+          Navigator.pop(sheetContext, value);
+        },
+        child: Text(locale.translate('common_save')),
+      );
+    },
+  );
+  if (text != null && text.trim().isNotEmpty) {
+    checklistsBloc.add(AddEntryRequested(runId: run.id, text: text.trim()));
   }
 }
 
@@ -1172,6 +1268,10 @@ Future<void> _showTemplateModal(
   var branches = <Branch>[];
   Branch? selectedBranch;
   var branchesLoaded = false;
+  // Until the user picks a branch, saving keeps the template's own branch
+  // (branches may still be loading or may have failed to load).
+  var branchTouched = false;
+  final branchesRepository = context.read<BranchesRepository>();
 
   await LedgerBottomSheet.show(
     context: context,
@@ -1183,17 +1283,27 @@ Future<void> _showTemplateModal(
     builder: (context, setSheetState) {
       if (!branchesLoaded) {
         branchesLoaded = true;
-        context.read<BranchesRepository>().getBranches().then((list) {
-          if (!context.mounted) return;
-          setSheetState(() {
-            branches = list;
-            if (template?.branchId != null) {
-              selectedBranch = list
-                  .where((b) => b.id == template!.branchId)
-                  .firstOrNull;
-            }
-          });
-        });
+        branchesRepository
+            .getBranches()
+            .then((list) {
+              if (!context.mounted) return;
+              setSheetState(() {
+                branches = list;
+                if (template?.branchId != null) {
+                  selectedBranch = list
+                      .where((b) => b.id == template!.branchId)
+                      .firstOrNull;
+                }
+              });
+            })
+            .catchError((Object e, StackTrace st) {
+              // The branch picker is optional: the form still saves.
+              AppErrorReporter.reportOptional(
+                e,
+                st,
+                context: 'checklists_branches',
+              );
+            });
       }
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -1217,7 +1327,10 @@ Future<void> _showTemplateModal(
               selectedValue: selectedBranch,
               itemLabelBuilder: (b) =>
                   b?.name ?? locale.translate('checklists_all_branches'),
-              onSelected: (b) => setSheetState(() => selectedBranch = b),
+              onSelected: (b) => setSheetState(() {
+                selectedBranch = b;
+                branchTouched = true;
+              }),
             ),
             const SizedBox(height: 12),
           ],
@@ -1303,7 +1416,9 @@ Future<void> _showTemplateModal(
                           name: titleCtrl.text.trim(),
                           regulationText: regulation,
                           regulationUrl: url,
-                          branchId: selectedBranch?.id,
+                          branchId: branchTouched
+                              ? selectedBranch?.id
+                              : template.branchId,
                           items: List.of(items),
                         ),
                 );

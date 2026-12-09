@@ -82,46 +82,60 @@ class ApiAuditRepository implements AuditRepository {
 
   @override
   Future<AuditAlert> resolveAlert(String id, {bool isResolved = true}) async {
-    final response = await _dio.patch(
-      '/audit/alerts/$id/resolve',
-      data: {'is_resolved': isResolved},
-    );
-    if (response.data is! Map) {
-      throw RepositoryFailure(ErrorKeys.invalidResponse);
+    try {
+      final response = await _dio.patch(
+        '/audit/alerts/$id/resolve',
+        data: {'is_resolved': isResolved},
+      );
+      if (response.data is! Map) {
+        throw RepositoryFailure(ErrorKeys.invalidResponse);
+      }
+      return AuditAlert.fromJson(
+        Map<String, dynamic>.from(response.data as Map),
+      );
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
     }
-    return AuditAlert.fromJson(Map<String, dynamic>.from(response.data as Map));
   }
 
   @override
   Future<WeeklyAuditReport> getWeeklyReport({int weeksAgo = 0}) async {
-    final response = await _dio.get(
-      '/audit/weekly-report',
-      queryParameters: {'weeks_ago': weeksAgo},
-    );
-    final data = response.data is Map
-        ? Map<String, dynamic>.from(response.data as Map)
-        : <String, dynamic>{};
-    final bySev = <String, int>{};
-    final rawSev = data['alerts_by_severity'];
-    if (rawSev is Map) {
-      rawSev.forEach((k, v) {
-        bySev[k.toString()] = (v as num?)?.toInt() ?? 0;
-      });
+    try {
+      final response = await _dio.get(
+        '/audit/weekly-report',
+        queryParameters: {'weeks_ago': weeksAgo},
+      );
+      final data = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{};
+      final bySev = <String, int>{};
+      final rawSev = data['alerts_by_severity'];
+      if (rawSev is Map) {
+        rawSev.forEach((k, v) {
+          bySev[k.toString()] = _num(v).toInt();
+        });
+      }
+      return WeeklyAuditReport(
+        periodFrom:
+            DateTime.tryParse((data['period_from'] ?? '').toString()) ??
+            DateTime.now(),
+        periodTo:
+            DateTime.tryParse((data['period_to'] ?? '').toString()) ??
+            DateTime.now(),
+        operationsCount: _num(data['operations_count']).toInt(),
+        incomeTotal: _num(data['income_total']).toDouble(),
+        expenseTotal: _num(data['expense_total']).toDouble(),
+        netTotal: _num(data['net_total']).toDouble(),
+        alertsCount: _num(data['alerts_count']).toInt(),
+        alertsBySeverity: bySev,
+      );
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
     }
-    return WeeklyAuditReport(
-      periodFrom:
-          DateTime.tryParse((data['period_from'] ?? '').toString()) ??
-          DateTime.now(),
-      periodTo:
-          DateTime.tryParse((data['period_to'] ?? '').toString()) ??
-          DateTime.now(),
-      operationsCount: (data['operations_count'] as num?)?.toInt() ?? 0,
-      incomeTotal: (data['income_total'] as num?)?.toDouble() ?? 0,
-      expenseTotal: (data['expense_total'] as num?)?.toDouble() ?? 0,
-      netTotal: (data['net_total'] as num?)?.toDouble() ?? 0,
-      alertsCount: (data['alerts_count'] as num?)?.toInt() ?? 0,
-      alertsBySeverity: bySev,
-    );
   }
 
   @override
@@ -129,12 +143,18 @@ class ApiAuditRepository implements AuditRepository {
     String format = 'pdf',
     int weeksAgo = 0,
   }) async {
-    final response = await _dio.get<List<int>>(
-      '/audit/weekly-report/export',
-      queryParameters: {'fmt': format, 'weeks_ago': weeksAgo},
-      options: Options(responseType: ResponseType.bytes),
-    );
-    return response.data ?? <int>[];
+    try {
+      final response = await _dio.get<List<int>>(
+        '/audit/weekly-report/export',
+        queryParameters: {'fmt': format, 'weeks_ago': weeksAgo},
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return response.data ?? <int>[];
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
   }
 
   @override
@@ -142,7 +162,19 @@ class ApiAuditRepository implements AuditRepository {
     String entity,
     String id,
   ) async {
-    final response = await _dio.get('/history/$entity/$id');
-    return _parsePage(response.data, EntityHistoryItem.fromJson);
+    try {
+      final response = await _dio.get('/history/$entity/$id');
+      return _parsePage(response.data, EntityHistoryItem.fromJson);
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
   }
+}
+
+/// Accepts numbers sent as JSON numbers or as strings ("12.5").
+num _num(Object? raw) {
+  if (raw is num) return raw;
+  return num.tryParse(raw?.toString() ?? '') ?? 0;
 }

@@ -35,15 +35,11 @@ class ApiMarketingRepository
           channel: map['channel'],
           budget: double.tryParse((map['budget'] ?? '0').toString()) ?? 0.0,
           spent: double.tryParse((map['spent'] ?? '0').toString()) ?? 0.0,
-          leads: (map['leads'] ?? 0) as int,
-          conversions: (map['conversions'] ?? 0) as int,
+          leads: _int(map['leads']),
+          conversions: _int(map['conversions']),
           revenue: double.tryParse((map['revenue'] ?? '0').toString()) ?? 0.0,
-          startedAt: map['started_at'] != null
-              ? DateTime.parse(map['started_at'])
-              : null,
-          endedAt: map['ended_at'] != null
-              ? DateTime.parse(map['ended_at'])
-              : null,
+          startedAt: _date(map['started_at']),
+          endedAt: _date(map['ended_at']),
           roi: double.tryParse((map['roi'] ?? '0').toString()) ?? 0.0,
           cac: map['cac'] != null
               ? double.tryParse(map['cac'].toString())
@@ -90,15 +86,11 @@ class ApiMarketingRepository
         channel: map['channel'],
         budget: double.tryParse((map['budget'] ?? '0').toString()) ?? 0.0,
         spent: double.tryParse((map['spent'] ?? '0').toString()) ?? 0.0,
-        leads: (map['leads'] ?? 0) as int,
-        conversions: (map['conversions'] ?? 0) as int,
+        leads: _int(map['leads']),
+        conversions: _int(map['conversions']),
         revenue: double.tryParse((map['revenue'] ?? '0').toString()) ?? 0.0,
-        startedAt: map['started_at'] != null
-            ? DateTime.parse(map['started_at'])
-            : null,
-        endedAt: map['ended_at'] != null
-            ? DateTime.parse(map['ended_at'])
-            : null,
+        startedAt: _date(map['started_at']),
+        endedAt: _date(map['ended_at']),
         roi: double.tryParse((map['roi'] ?? '0').toString()) ?? 0.0,
         cac: map['cac'] != null ? double.tryParse(map['cac'].toString()) : null,
       );
@@ -129,15 +121,9 @@ class ApiMarketingRepository
           imageUrl: map['image_url'],
           channel: map['channel'] ?? 'telegram',
           status: map['status'] ?? 'draft',
-          scheduledAt: map['scheduled_at'] != null
-              ? DateTime.parse(map['scheduled_at'])
-              : null,
-          publishedAt: map['published_at'] != null
-              ? DateTime.parse(map['published_at'])
-              : null,
-          createdAt: DateTime.parse(
-            map['created_at'] ?? DateTime.now().toIso8601String(),
-          ),
+          scheduledAt: _date(map['scheduled_at']),
+          publishedAt: _date(map['published_at']),
+          createdAt: _date(map['created_at']) ?? DateTime.now(),
         );
       }).toList();
     } catch (e) {
@@ -167,15 +153,9 @@ class ApiMarketingRepository
         imageUrl: map['image_url'],
         channel: map['channel'] ?? channel,
         status: map['status'] ?? 'draft',
-        scheduledAt: map['scheduled_at'] != null
-            ? DateTime.parse(map['scheduled_at'])
-            : null,
-        publishedAt: map['published_at'] != null
-            ? DateTime.parse(map['published_at'])
-            : null,
-        createdAt: DateTime.parse(
-          map['created_at'] ?? DateTime.now().toIso8601String(),
-        ),
+        scheduledAt: _date(map['scheduled_at']),
+        publishedAt: _date(map['published_at']),
+        createdAt: _date(map['created_at']) ?? DateTime.now(),
       );
     } catch (e) {
       throw RepositoryFailure(
@@ -186,14 +166,26 @@ class ApiMarketingRepository
 
   @override
   Future<void> deleteCampaign(String id) async {
-    await _apiClient.dio.delete('/marketing/campaigns/$id');
-    _campaignsCache.invalidate();
+    try {
+      await _apiClient.dio.delete('/marketing/campaigns/$id');
+      _campaignsCache.invalidate();
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
+    }
   }
 
   @override
   Future<void> deletePost(String id) async {
-    await _apiClient.dio.delete('/marketing/posts/$id');
-    _postsCache.invalidate();
+    try {
+      await _apiClient.dio.delete('/marketing/posts/$id');
+      _postsCache.invalidate();
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
+      );
+    }
   }
 
   @override
@@ -211,15 +203,9 @@ class ApiMarketingRepository
         imageUrl: map['image_url'],
         channel: map['channel'] ?? 'telegram',
         status: map['status'] ?? 'published',
-        scheduledAt: map['scheduled_at'] != null
-            ? DateTime.parse(map['scheduled_at'])
-            : null,
-        publishedAt: map['published_at'] != null
-            ? DateTime.parse(map['published_at'])
-            : null,
-        createdAt: DateTime.parse(
-          map['created_at'] ?? DateTime.now().toIso8601String(),
-        ),
+        scheduledAt: _date(map['scheduled_at']),
+        publishedAt: _date(map['published_at']),
+        createdAt: _date(map['created_at']) ?? DateTime.now(),
       );
     } catch (e) {
       throw RepositoryFailure(
@@ -508,11 +494,10 @@ class ApiMarketingRepository
         Map<String, dynamic>.from(response.data as Map),
       );
     } catch (e) {
-      return const MarketingVideoQuota(
-        month: '',
-        videoUsed: 0,
-        videoLimit: 10,
-        videoLeft: 10,
+      // Never invent a "10/10 left" quota: the UI must not promise videos
+      // the server may refuse.
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
       );
     }
   }
@@ -566,7 +551,9 @@ class ApiMarketingRepository
           .map(MarketingPublicationStats.fromJson)
           .toList();
     } catch (e) {
-      return const [];
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
     }
   }
 
@@ -574,12 +561,18 @@ class ApiMarketingRepository
   Future<MarketingPublicationStats> getPublicationStatsById(
     String publicationId,
   ) async {
-    final response = await _apiClient.dio.get(
-      '/marketing/ai/publications/$publicationId/stats',
-    );
-    return MarketingPublicationStats.fromJson(
-      Map<String, dynamic>.from(response.data as Map),
-    );
+    try {
+      final response = await _apiClient.dio.get(
+        '/marketing/ai/publications/$publicationId/stats',
+      );
+      return MarketingPublicationStats.fromJson(
+        Map<String, dynamic>.from(response.data as Map),
+      );
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
   }
 
   @override
@@ -609,4 +602,13 @@ class ApiMarketingRepository
     _imageCancelToken = null;
     _videoCancelToken = null;
   }
+}
+
+DateTime? _date(Object? raw) =>
+    raw == null ? null : DateTime.tryParse(raw.toString());
+
+int _int(Object? raw) {
+  if (raw is int) return raw;
+  if (raw is num) return raw.toInt();
+  return int.tryParse(raw?.toString() ?? '') ?? 0;
 }

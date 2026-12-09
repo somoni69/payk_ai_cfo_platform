@@ -19,6 +19,7 @@ class MockFinanceTestRepository implements FinanceRepository {
 
   bool shouldFail = false;
   int rateReads = 0;
+  List<RateRow>? ratesOverride;
   Completer<ExchangeRatesReport>? rateGate;
   final rateRequestStarted = Completer<void>();
   final Map<String, Completer<AbcAnalysis>> abcGates = {};
@@ -130,6 +131,8 @@ class MockFinanceTestRepository implements FinanceRepository {
     if (shouldFail) throw Exception('Rates fail');
     final gate = rateGate;
     if (gate != null) return gate.future;
+    final override = ratesOverride;
+    if (override != null) return ExchangeRatesReport(rates: override);
     return ExchangeRatesReport(
       rates: [RateRow(code: 'USD', rate: 11.0, rateDate: DateTime.now())],
     );
@@ -434,6 +437,59 @@ void main() {
         expect(state.abc!.total, closeTo(2000 / 11, 0.0001));
         expect(state.planFact!.totalFact, closeTo(1800 / 11, 0.0001));
         expect(repository.rateReads, 1);
+      },
+    );
+
+    test(
+      'currency round trip TJS → USD → EUR → TJS is lossless (no drift)',
+      () async {
+        repository.ratesOverride = [
+          RateRow(code: 'USD', rate: 10.9417, rateDate: DateTime(2026, 7, 20)),
+          RateRow(code: 'EUR', rate: 12.3071, rateDate: DateTime(2026, 7, 20)),
+        ];
+        bloc.add(const LoadDashboardData());
+        await bloc.stream.firstWhere((state) => state is DashboardLoaded);
+
+        final reports = bloc.stream.firstWhere(
+          (state) =>
+              state is DashboardLoaded &&
+              state.pnl != null &&
+              state.planFact != null &&
+              state.rates != null,
+        );
+        bloc
+          ..add(const LoadDashboardSection(DashboardSection.pnl))
+          ..add(const LoadDashboardSection(DashboardSection.planFact))
+          ..add(const LoadDashboardSection(DashboardSection.accountsRates));
+        final base = await reports as DashboardLoaded;
+        final baseCash = base.metrics.cashBalance;
+        final baseIncome = base.pnl!.totalIncome;
+        final baseFact = base.planFact!.totalFact;
+
+        Future<DashboardLoaded> switchTo(String code) async {
+          final next = bloc.stream.firstWhere(
+            (state) => state is DashboardLoaded && state.currency == code,
+          );
+          bloc.add(ChangeCurrency(code));
+          return await next as DashboardLoaded;
+        }
+
+        final usd = await switchTo('USD');
+        expect(usd.metrics.cashBalance, closeTo(baseCash / 10.9417, 1e-9));
+        final eur = await switchTo('EUR');
+        expect(eur.metrics.cashBalance, closeTo(baseCash / 12.3071, 1e-9));
+        expect(eur.pnl!.totalIncome, closeTo(baseIncome / 12.3071, 1e-9));
+
+        // Many round trips must not accumulate floating-point error: every
+        // conversion starts from the canonical TJS snapshot.
+        for (var i = 0; i < 5; i++) {
+          await switchTo('USD');
+          await switchTo('EUR');
+        }
+        final back = await switchTo('TJS');
+        expect(back.metrics.cashBalance, baseCash);
+        expect(back.pnl!.totalIncome, baseIncome);
+        expect(back.planFact!.totalFact, baseFact);
       },
     );
 

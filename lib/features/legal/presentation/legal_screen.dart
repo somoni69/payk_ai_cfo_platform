@@ -9,6 +9,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_date_time_format.dart';
+import '../../../core/network/user_facing_error.dart';
+import '../../../core/platform/temp_file_cleanup.dart';
 import '../../../core/theme/theme_extensions.dart';
 import '../../../features/auth/bloc/auth_bloc.dart';
 import '../../../features/auth/bloc/auth_state.dart';
@@ -18,6 +20,7 @@ import '../../../features/legal/bloc/legal_event.dart';
 import '../../../features/legal/bloc/legal_state.dart';
 import '../../../features/legal/domain/legal_models.dart';
 import '../../../features/legal/domain/legal_repository.dart';
+import '../../../presentation/widgets/confirm_dialog.dart';
 import '../../../presentation/widgets/expansible_widget.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
 import '../../../presentation/widgets/ledger_fab.dart';
@@ -167,7 +170,55 @@ class _LegalScreenState extends State<LegalScreen> {
               );
             }
 
-            return const SizedBox.shrink();
+            // LegalError (or an unexpected state) still gets a full screen
+            // with a way out instead of a blank page without an app bar.
+            final message = state is LegalError
+                ? state.message
+                : 'error_load_failed';
+            return Scaffold(
+              backgroundColor: colors.background,
+              appBar: AppBar(
+                backgroundColor: colors.surface,
+                surfaceTintColor: Colors.transparent,
+                elevation: 0,
+                title: Text(
+                  localeCubit.translate('legal_title'),
+                  style: textStyles.h2Sans.copyWith(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w600,
+                    color: colors.textPrimary,
+                  ),
+                ),
+              ),
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        TablerIcons.alert_circle,
+                        size: 40,
+                        color: colors.accentRed,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        localeCubit.translateMessage(message),
+                        style: textStyles.bodySans,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        onPressed: () => context.read<LegalBloc>().add(
+                          const LoadLegalData(),
+                        ),
+                        child: Text(localeCubit.translate('common_retry')),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
           },
         ),
       ),
@@ -600,6 +651,8 @@ class _LegalSectionScreenState extends State<LegalSectionScreen> {
   final ScrollController _chatScrollController = ScrollController();
   String _lawSearchQuery = '';
   int _selectedLawCategoryIndex = 0;
+  // Guards the PDF export against double taps / overlapping file writes.
+  bool _exporting = false;
 
   @override
   void dispose() {
@@ -997,13 +1050,16 @@ class _LegalSectionScreenState extends State<LegalSectionScreen> {
                           if (law.sourceUrl != null) ...[
                             const SizedBox(height: 12),
                             InkWell(
-                              onTap: () {
+                              onTap: () async {
                                 final uri = Uri.tryParse(law.sourceUrl!);
-                                if (uri != null) {
-                                  launchUrl(
+                                if (uri == null) return;
+                                try {
+                                  await launchUrl(
                                     uri,
                                     mode: LaunchMode.externalApplication,
                                   );
+                                } catch (_) {
+                                  // No app can open the link: nothing to do.
                                 }
                               },
                               child: Row(
@@ -1160,49 +1216,70 @@ class _LegalSectionScreenState extends State<LegalSectionScreen> {
               children: [
                 Expanded(
                   child: ElevatedButton.icon(
-                    onPressed: () async {
-                      final repo = context.read<LegalRepository>();
-                      final messenger = ScaffoldMessenger.of(context);
-                      try {
-                        final bytes = await repo.exportGeneratedContract(
-                          state.generatedContract!.id,
-                        );
-                        if (bytes.isEmpty) {
-                          if (!context.mounted) return;
-                          Clipboard.setData(
-                            ClipboardData(text: state.generatedContract!.body),
-                          );
-                          messenger.showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                localeCubit.translate('legal_contract_copied'),
-                              ),
-                            ),
-                          );
-                          return;
-                        }
-                        final dir = await getTemporaryDirectory();
-                        final file = File(
-                          '${dir.path}/contract_${state.generatedContract!.id}.pdf',
-                        );
-                        await file.writeAsBytes(bytes, flush: true);
-                        await SharePlus.instance.share(
-                          ShareParams(files: [XFile(file.path)]),
-                        );
-                      } catch (_) {
-                        if (!context.mounted) return;
-                        Clipboard.setData(
-                          ClipboardData(text: state.generatedContract!.body),
-                        );
-                        messenger.showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              localeCubit.translate('legal_contract_copied'),
-                            ),
-                          ),
-                        );
-                      }
-                    },
+                    onPressed: _exporting
+                        ? null
+                        : () async {
+                            final repo = context.read<LegalRepository>();
+                            final messenger = ScaffoldMessenger.of(context);
+                            setState(() => _exporting = true);
+                            try {
+                              final bytes = await repo.exportGeneratedContract(
+                                state.generatedContract!.id,
+                              );
+                              if (bytes.isEmpty) {
+                                if (!context.mounted) return;
+                                Clipboard.setData(
+                                  ClipboardData(
+                                    text: state.generatedContract!.body,
+                                  ),
+                                );
+                                messenger.showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      localeCubit.translate(
+                                        'legal_contract_copied',
+                                      ),
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+                              final dir = await getTemporaryDirectory();
+                              final file = File(
+                                '${dir.path}/contract_${state.generatedContract!.id}.pdf',
+                              );
+                              await file.writeAsBytes(bytes, flush: true);
+                              scheduleTempFileDeletion(file);
+                              if (!context.mounted) return;
+                              await SharePlus.instance.share(
+                                ShareParams(
+                                  files: [XFile(file.path)],
+                                  sharePositionOrigin: shareOriginFromContext(
+                                    context,
+                                  ),
+                                ),
+                              );
+                            } catch (e) {
+                              // Report the real failure instead of silently
+                              // copying the text and pretending it worked.
+                              if (!context.mounted) return;
+                              messenger.showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    localeCubit.translateMessage(
+                                      userFacingError(
+                                        e,
+                                        fallback: ErrorKeys.loadFailed,
+                                      ),
+                                    ),
+                                  ),
+                                  backgroundColor: context.colors.accentRed,
+                                ),
+                              );
+                            } finally {
+                              if (mounted) setState(() => _exporting = false);
+                            }
+                          },
                     icon: const Icon(TablerIcons.file_type_pdf),
                     label: Text(localeCubit.translate('legal_export_pdf')),
                   ),
@@ -1263,12 +1340,17 @@ class _LegalSectionScreenState extends State<LegalSectionScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text(
-                            template.name,
-                            style: textStyles.bodySans.copyWith(
-                              fontWeight: FontWeight.w500,
+                          Expanded(
+                            child: Text(
+                              template.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: textStyles.bodySans.copyWith(
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Icon(TablerIcons.file_plus, color: colors.brand),
                         ],
                       ),
@@ -1329,10 +1411,17 @@ class _LegalSectionScreenState extends State<LegalSectionScreen> {
                                 TablerIcons.trash,
                                 color: colors.accentRed,
                               ),
-                              onPressed: () {
-                                context.read<LegalBloc>().add(
-                                  DeleteTemplateRequested(template.id),
+                              onPressed: () async {
+                                final bloc = context.read<LegalBloc>();
+                                final confirmed = await showConfirmDialog(
+                                  context,
+                                  title: localeCubit.translate(
+                                    'common_delete_confirm_title',
+                                  ),
+                                  message: template.name,
                                 );
+                                if (!confirmed) return;
+                                bloc.add(DeleteTemplateRequested(template.id));
                               },
                             ),
                           ],
@@ -1761,7 +1850,7 @@ void _showCreateDeadlineSheet(BuildContext context) {
                 firstDate: DateTime.now().subtract(const Duration(days: 30)),
                 lastDate: DateTime.now().add(const Duration(days: 365 * 3)),
               );
-              if (picked != null) {
+              if (picked != null && context.mounted) {
                 setSheetState(() => dueDate = picked);
               }
             },

@@ -94,11 +94,13 @@ class ApiStrategyRepository
           id: (map['id'] ?? '').toString(),
           type: map['type'] ?? type,
           period: map['period'] ?? '',
-          data: map['data'] ?? {},
+          data: map['data'] is Map
+              ? Map<String, dynamic>.from(map['data'] as Map)
+              : <String, dynamic>{},
           generatedByAi: map['generated_by_ai'] ?? true,
-          createdAt: DateTime.parse(
-            map['created_at'] ?? DateTime.now().toIso8601String(),
-          ),
+          createdAt:
+              DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+              DateTime.now(),
         );
       }).toList();
     } catch (_) {
@@ -126,11 +128,13 @@ class ApiStrategyRepository
         id: (map['id'] ?? '').toString(),
         type: map['type'] ?? type,
         period: map['period'] ?? period,
-        data: map['data'] ?? {},
+        data: map['data'] is Map
+            ? Map<String, dynamic>.from(map['data'] as Map)
+            : <String, dynamic>{},
         generatedByAi: map['generated_by_ai'] ?? true,
-        createdAt: DateTime.parse(
-          map['created_at'] ?? DateTime.now().toIso8601String(),
-        ),
+        createdAt:
+            DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+            DateTime.now(),
       );
     } catch (error) {
       if (error is DioException && CancelToken.isCancel(error)) rethrow;
@@ -187,7 +191,11 @@ class ApiStrategyRepository
     return MacroIndicator(
       id: (map['id'] ?? '').toString(),
       name: map['name']?.toString() ?? name,
-      value: (map['value'] as num?)?.toDouble() ?? value,
+      value: switch (map['value']) {
+        final num v => v.toDouble(),
+        final Object v => double.tryParse(v.toString()) ?? value,
+        null => value,
+      },
       unit: map['unit']?.toString() ?? unit,
       indicatorDate:
           DateTime.tryParse(map['indicator_date']?.toString() ?? '') ??

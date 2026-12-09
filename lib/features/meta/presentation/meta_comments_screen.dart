@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -30,6 +32,8 @@ class _MetaCommentsScreenState extends State<MetaCommentsScreen> {
   final _reply = TextEditingController();
   int? _replyingId;
   var _sending = false;
+  var _togglingAi = false;
+  var _loadSeq = 0;
 
   @override
   void initState() {
@@ -46,6 +50,7 @@ class _MetaCommentsScreenState extends State<MetaCommentsScreen> {
   MetaRepository get _repo => context.read<MetaRepository>();
 
   Future<void> _load({bool silent = false}) async {
+    final seq = ++_loadSeq;
     if (!silent) {
       setState(() {
         _loading = true;
@@ -53,19 +58,23 @@ class _MetaCommentsScreenState extends State<MetaCommentsScreen> {
       });
     }
     try {
-      final comments = await _repo.getComments(onlyNew: _onlyNew);
-      final settings = await _repo.getCommentSettings();
+      final results = await Future.wait<Object>([
+        _repo.getComments(onlyNew: _onlyNew),
+        _repo.getCommentSettings(),
+      ]);
+      if (!mounted || seq != _loadSeq) return;
+      final comments = results[0] as List<MetaComment>;
+      final settings = results[1] as CommentSettings;
       if (comments.any((c) => c.seenAt == null)) {
-        await _repo.markCommentsSeen();
+        unawaited(_repo.markCommentsSeen().catchError((Object _) {}));
       }
-      if (!mounted) return;
       setState(() {
         _comments = comments;
         _settings = settings;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = userFacingError(e);
         _loading = false;
@@ -94,9 +103,10 @@ class _MetaCommentsScreenState extends State<MetaCommentsScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(userFacingError(e))));
+      final language = context.read<LanguageCubit>();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(language.resolveMessage(userFacingError(e)))),
+      );
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -165,17 +175,26 @@ class _MetaCommentsScreenState extends State<MetaCommentsScreen> {
                     style: textStyles.captionSans,
                   ),
                   value: _settings!.aiEnabled,
-                  onChanged: (value) async {
-                    try {
-                      final next = await _repo.setCommentAi(value);
-                      if (mounted) setState(() => _settings = next);
-                    } catch (e) {
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(userFacingError(e))),
-                      );
-                    }
-                  },
+                  onChanged: _togglingAi
+                      ? null
+                      : (value) async {
+                          setState(() => _togglingAi = true);
+                          try {
+                            final next = await _repo.setCommentAi(value);
+                            if (mounted) setState(() => _settings = next);
+                          } catch (e) {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  language.resolveMessage(userFacingError(e)),
+                                ),
+                              ),
+                            );
+                          } finally {
+                            if (mounted) setState(() => _togglingAi = false);
+                          }
+                        },
                 ),
             ],
           ),

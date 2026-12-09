@@ -34,9 +34,9 @@ class ApiUsersRepository implements UsersRepository {
           role: map['role'] ?? 'viewer',
           active: map['active'] ?? true,
           twoFactor: map['two_factor'] ?? false,
-          createdAt: DateTime.parse(
-            map['created_at'] ?? DateTime.now().toIso8601String(),
-          ),
+          createdAt:
+              DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+              DateTime.now(),
         );
       }).toList();
     } catch (e) {
@@ -79,9 +79,9 @@ class ApiUsersRepository implements UsersRepository {
         role: map['role'] ?? role,
         active: map['active'] ?? active,
         twoFactor: map['two_factor'] ?? twoFactor,
-        createdAt: DateTime.parse(
-          map['created_at'] ?? DateTime.now().toIso8601String(),
-        ),
+        createdAt:
+            DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+            DateTime.now(),
       );
     } catch (e) {
       throw Exception(userFacingError(e, fallback: ErrorKeys.loadFailed));
@@ -123,9 +123,9 @@ class ApiUsersRepository implements UsersRepository {
         role: map['role'] ?? 'viewer',
         active: map['active'] ?? true,
         twoFactor: map['two_factor'] ?? false,
-        createdAt: DateTime.parse(
-          map['created_at'] ?? DateTime.now().toIso8601String(),
-        ),
+        createdAt:
+            DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+            DateTime.now(),
       );
     } catch (e) {
       throw Exception(userFacingError(e, fallback: ErrorKeys.loadFailed));

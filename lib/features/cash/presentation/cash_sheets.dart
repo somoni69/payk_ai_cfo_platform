@@ -152,14 +152,19 @@ extension _CashSheetBuilders on _CashViewMixin {
                     Expanded(
                       child: InkWell(
                         borderRadius: BorderRadius.circular(10),
-                        onTap: () => setSheetState(() {
-                          isIncome = false;
-                          for (final line in saleLines) {
-                            line.dispose();
-                          }
-                          saleLines.clear();
-                          itemsError = null;
-                        }),
+                        onTap: () {
+                          final toDispose = List<_CashSaleLine>.of(saleLines);
+                          setSheetState(() {
+                            isIncome = false;
+                            saleLines.clear();
+                            itemsError = null;
+                          });
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            for (final line in toDispose) {
+                              line.dispose();
+                            }
+                          });
+                        },
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           decoration: BoxDecoration(
@@ -377,10 +382,13 @@ extension _CashSheetBuilders on _CashViewMixin {
                                 IconButton(
                                   onPressed: () {
                                     setSheetState(() {
-                                      line.dispose();
                                       saleLines.removeAt(index);
                                       itemsError = null;
                                     });
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
+                                          line.dispose();
+                                        });
                                   },
                                   icon: Icon(
                                     TablerIcons.trash,
@@ -426,16 +434,18 @@ extension _CashSheetBuilders on _CashViewMixin {
                     icon: const Icon(TablerIcons.plus, size: 18),
                     label: Text(language.translate('cash_sale_add_line')),
                   ),
-                  if (itemsError != null) ...[
-                    const SizedBox(height: 8),
-                    Text(
+                  const SizedBox(height: 16),
+                ],
+                if (itemsError != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
                       language.resolveMessage(itemsError!),
                       style: textStyles.captionSans.copyWith(
                         color: colors.accentRed,
                       ),
                     ),
-                  ],
-                  const SizedBox(height: 16),
+                  ),
                 ],
 
                 // 3. Сумма операции — при строках товаров считается автоматически.
@@ -823,22 +833,35 @@ extension _CashSheetBuilders on _CashViewMixin {
                       submitting = true;
                       itemsError = null;
                     });
-                    bloc.add(AddTransactionRequested(tx));
-                    final nextState = await bloc.stream.firstWhere(
-                      (s) => s is CashLoaded && !s.isSubmitting,
-                    );
-                    if (!context.mounted) return;
-                    if (nextState is CashLoaded &&
-                        nextState.errorMessage != null &&
-                        !nextState.errorMessage!.startsWith('cash_tx_saved')) {
+                    if (bloc.state is CashLoaded &&
+                        (bloc.state as CashLoaded).activeShift == null) {
+                      bloc.add(AddTransactionRequested(tx));
                       setSheetState(() {
                         submitting = false;
-                        itemsError = nextState.errorMessage;
+                        itemsError = 'cash_err_need_open_shift';
                       });
                       return;
                     }
-                    for (final line in saleLines) {
-                      line.dispose();
+                    bloc.add(AddTransactionRequested(tx));
+                    CashState? nextState;
+                    try {
+                      nextState = await bloc.stream
+                          .firstWhere((s) => s is CashLoaded && !s.isSubmitting)
+                          .timeout(const Duration(seconds: 15));
+                    } catch (_) {
+                      nextState = bloc.state;
+                    }
+                    if (!context.mounted) return;
+                    final nextError = nextState is CashLoaded
+                        ? nextState.errorMessage
+                        : null;
+                    if (nextError != null &&
+                        !nextError.startsWith('cash_tx_saved')) {
+                      setSheetState(() {
+                        submitting = false;
+                        itemsError = nextError;
+                      });
+                      return;
                     }
                     Navigator.pop(context);
                   },
@@ -847,14 +870,16 @@ extension _CashSheetBuilders on _CashViewMixin {
         },
       );
     } finally {
-      amountController.dispose();
-      counterpartyController.dispose();
-      descriptionController.dispose();
-      cashPartController.dispose();
-      cashlessPartController.dispose();
-      for (final line in saleLines) {
-        line.dispose();
-      }
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        amountController.dispose();
+        counterpartyController.dispose();
+        descriptionController.dispose();
+        cashPartController.dispose();
+        cashlessPartController.dispose();
+        for (final line in saleLines) {
+          line.dispose();
+        }
+      });
     }
   }
 
@@ -1219,16 +1244,23 @@ extension _CashSheetBuilders on _CashViewMixin {
                         ),
                       ),
                     );
-                    final nextState = await bloc.stream.firstWhere(
-                      (s) => s is CashLoaded && !s.isSubmitting,
-                    );
+                    CashState? nextState;
+                    try {
+                      nextState = await bloc.stream
+                          .firstWhere((s) => s is CashLoaded && !s.isSubmitting)
+                          .timeout(const Duration(seconds: 15));
+                    } catch (_) {
+                      nextState = bloc.state;
+                    }
                     if (!context.mounted) return;
-                    if (nextState is CashLoaded &&
-                        nextState.errorMessage != null &&
-                        !nextState.errorMessage!.startsWith('cash_tx_saved')) {
+                    final nextError = nextState is CashLoaded
+                        ? nextState.errorMessage
+                        : null;
+                    if (nextError != null &&
+                        !nextError.startsWith('cash_tx_saved')) {
                       setSheetState(() {
                         submitting = false;
-                        error = nextState.errorMessage;
+                        error = nextError;
                       });
                       return;
                     }
@@ -1239,11 +1271,13 @@ extension _CashSheetBuilders on _CashViewMixin {
         },
       );
     } finally {
-      amountController.dispose();
-      counterpartyController.dispose();
-      descriptionController.dispose();
-      cashPartController.dispose();
-      cashlessPartController.dispose();
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        amountController.dispose();
+        counterpartyController.dispose();
+        descriptionController.dispose();
+        cashPartController.dispose();
+        cashlessPartController.dispose();
+      });
     }
   }
 }
@@ -1419,15 +1453,15 @@ class _CloseShiftSheetContentState extends State<_CloseShiftSheetContent> {
     super.initState();
     _balanceCtrl = TextEditingController();
     _noteCtrl = TextEditingController();
-    _loadForm();
-  }
-
-  Future<void> _loadForm() async {
     final id = widget.shift.id;
     if (id == null || id.isEmpty) {
-      setState(() => _loading = false);
-      return;
+      _loading = false;
+    } else {
+      _loadForm(id);
     }
+  }
+
+  Future<void> _loadForm(String id) async {
     try {
       final repo = context.read<CashRepository>();
       final results = await Future.wait([
@@ -1493,9 +1527,14 @@ class _CloseShiftSheetContentState extends State<_CloseShiftSheetContent> {
         auditorId: int.tryParse(_auditorId ?? ''),
       ),
     );
-    final next = await widget.bloc.stream.firstWhere(
-      (s) => s is CashLoaded && !s.isSubmitting,
-    );
+    CashState? next;
+    try {
+      next = await widget.bloc.stream
+          .firstWhere((s) => s is CashLoaded && !s.isSubmitting)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      next = widget.bloc.state;
+    }
     if (!mounted) return;
     if (next is CashLoaded && next.errorMessage == null) {
       Navigator.pop(context, widget.shift.id);
@@ -1503,7 +1542,7 @@ class _CloseShiftSheetContentState extends State<_CloseShiftSheetContent> {
       setState(() {
         _submitting = false;
         _error = next is CashLoaded
-            ? context.read<LanguageCubit>().translateMessage(
+            ? context.read<LanguageCubit>().resolveMessage(
                 next.errorMessage ?? 'error_save_failed',
               )
             : null;
@@ -1750,7 +1789,14 @@ class _ShiftReportSheetContentState extends State<_ShiftReportSheetContent> {
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/smena_${widget.shiftId}.$format');
       await file.writeAsBytes(bytes, flush: true);
-      await SharePlus.instance.share(ShareParams(files: [XFile(file.path)]));
+      scheduleTempFileDeletion(file);
+      if (!mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          sharePositionOrigin: shareOriginFromContext(context),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

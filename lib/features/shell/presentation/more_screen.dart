@@ -595,34 +595,31 @@ class _MoreScreenState extends State<MoreScreen> {
             padding: EdgeInsets.only(
               bottom: i + 2 < allowedModules.length ? 8 : 0,
             ),
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: _buildModuleTile(
-                      icon: allowedModules[i].icon,
-                      title: context.translate(allowedModules[i].titleKey),
-                      onTap: () => _openSection(allowedModules[i].route),
-                      chatBadge: allowedModules[i].route == '/meta',
-                    ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _buildModuleTile(
+                    icon: allowedModules[i].icon,
+                    title: context.translate(allowedModules[i].titleKey),
+                    onTap: () => _openSection(allowedModules[i].route),
+                    chatBadge: allowedModules[i].route == '/meta',
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: i + 1 < allowedModules.length
-                        ? _buildModuleTile(
-                            icon: allowedModules[i + 1].icon,
-                            title: context.translate(
-                              allowedModules[i + 1].titleKey,
-                            ),
-                            onTap: () =>
-                                _openSection(allowedModules[i + 1].route),
-                            chatBadge: allowedModules[i + 1].route == '/meta',
-                          )
-                        : const SizedBox.shrink(),
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: i + 1 < allowedModules.length
+                      ? _buildModuleTile(
+                          icon: allowedModules[i + 1].icon,
+                          title: context.translate(
+                            allowedModules[i + 1].titleKey,
+                          ),
+                          onTap: () =>
+                              _openSection(allowedModules[i + 1].route),
+                          chatBadge: allowedModules[i + 1].route == '/meta',
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ],
             ),
           ),
         );

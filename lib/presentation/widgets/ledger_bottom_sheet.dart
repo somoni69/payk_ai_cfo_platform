@@ -323,12 +323,35 @@ class _LedgerSheetHost<T> extends StatefulWidget {
 class _LedgerSheetHostState<T> extends State<_LedgerSheetHost<T>> {
   bool _isDiscarding = false;
   bool _busy = false;
+  bool _lastDirty = false;
 
   bool get _dirty => widget.isDirty?.call() ?? false;
 
   @override
+  void initState() {
+    super.initState();
+    _lastDirty = _dirty;
+    if (widget.isDirty != null) {
+      for (final notifier in widget.disposables) {
+        notifier.addListener(_syncDirty);
+      }
+    }
+  }
+
+  void _syncDirty() {
+    if (!mounted) return;
+    final next = _dirty;
+    if (next != _lastDirty) {
+      setState(() => _lastDirty = next);
+    }
+  }
+
+  @override
   void dispose() {
     for (final notifier in widget.disposables) {
+      if (widget.isDirty != null) {
+        notifier.removeListener(_syncDirty);
+      }
       notifier.dispose();
     }
     super.dispose();
@@ -355,14 +378,17 @@ class _LedgerSheetHostState<T> extends State<_LedgerSheetHost<T>> {
 
   @override
   Widget build(BuildContext context) {
+    final dirty = _dirty;
+    _lastDirty = dirty;
     return PopScope(
-      canPop: !_dirty || _isDiscarding,
+      canPop: !dirty || _isDiscarding,
       onPopInvokedWithResult: _handlePopInvoked,
       child: _LedgerSheetContentHost(
         title: widget.title,
         maxHeight: ledgerModalHeightOf(context),
         builder: widget.builder,
         footerBuilder: widget.footerBuilder,
+        onStateChanged: widget.isDirty != null ? _syncDirty : null,
       ),
     );
   }
@@ -375,12 +401,14 @@ class _LedgerSheetContentHost extends StatefulWidget {
   builder;
   final Widget Function(BuildContext context, StateSetter setSheetState)?
   footerBuilder;
+  final VoidCallback? onStateChanged;
 
   const _LedgerSheetContentHost({
     required this.title,
     required this.maxHeight,
     required this.builder,
     this.footerBuilder,
+    this.onStateChanged,
   });
 
   @override
@@ -389,13 +417,18 @@ class _LedgerSheetContentHost extends StatefulWidget {
 }
 
 class _LedgerSheetContentHostState extends State<_LedgerSheetContentHost> {
+  void _setSheetState(VoidCallback fn) {
+    setState(fn);
+    widget.onStateChanged?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     return LedgerBottomSheet(
       title: widget.title,
       maxHeight: widget.maxHeight,
-      footer: widget.footerBuilder?.call(context, setState),
-      child: widget.builder(context, setState),
+      footer: widget.footerBuilder?.call(context, _setSheetState),
+      child: widget.builder(context, _setSheetState),
     );
   }
 }

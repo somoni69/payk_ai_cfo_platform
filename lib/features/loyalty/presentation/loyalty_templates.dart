@@ -156,6 +156,7 @@ class _TemplateEditorSheetState extends State<_TemplateEditorSheet> {
   }
 
   void _syncLocale() {
+    _debounce?.cancel();
     final cur = _template.ofLocale(_locale);
     _body.text = cur.body;
     _preview = cur.preview;
@@ -173,22 +174,28 @@ class _TemplateEditorSheetState extends State<_TemplateEditorSheet> {
       });
       return;
     }
+    setState(() {});
+    final requestedLocale = _locale;
     _debounce = Timer(const Duration(milliseconds: 400), () async {
       try {
         final text = await context
             .read<LoyaltyRepository>()
             .previewMessageTemplate(
               kind: _template.kind,
-              locale: _locale,
+              locale: requestedLocale,
               body: value,
             );
-        if (!mounted || _body.text != value) return;
+        if (!mounted || _locale != requestedLocale || _body.text != value) {
+          return;
+        }
         setState(() {
           _preview = text;
           _previewError = null;
         });
       } catch (error) {
-        if (!mounted || _body.text != value) return;
+        if (!mounted || _locale != requestedLocale || _body.text != value) {
+          return;
+        }
         setState(() => _previewError = error.toString());
       }
     });

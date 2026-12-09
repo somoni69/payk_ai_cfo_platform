@@ -514,15 +514,9 @@ class ApiCashRepository implements CashRepository {
         status: map['status'] as String? ?? 'open',
         note: map['note'],
       );
-    } catch (_) {
-      return CashShift(
-        id: 'sh-open-${DateTime.now().millisecondsSinceEpoch}',
-        openedAt: DateTime.now(),
-        startingBalance: startingBalance,
-        isOpen: true,
-        cashierName: 'role_director',
-        registerName: 'cash_default_register',
-        status: 'open',
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -547,7 +541,13 @@ class ApiCashRepository implements CashRepository {
           ? await getActiveShift()
           : null;
 
-      final resolvedShiftId = normalizedShiftId ?? activeShift?.id ?? 'sh-1';
+      final resolvedShiftId =
+          (normalizedShiftId != null && normalizedShiftId.isNotEmpty)
+          ? normalizedShiftId
+          : activeShift?.id?.trim();
+      if (resolvedShiftId == null || resolvedShiftId.isEmpty) {
+        throw const RepositoryFailure(ErrorKeys.noResource);
+      }
       final payload = <String, dynamic>{
         'actual_balance': endingBalance,
         'note': (note == null || note.trim().isEmpty)
@@ -565,20 +565,20 @@ class ApiCashRepository implements CashRepository {
         data: payload,
         options: _writeOptions(),
       );
-      final map = response.data as Map<String, dynamic>;
+      final map = Map<String, dynamic>.from(response.data as Map);
 
       return CashShift(
         id: (map['id'] ?? '').toString(),
-        openedAt: DateTime.parse(
-          map['opened_at'] ??
-              map['openedAt'] ??
-              DateTime.now().toIso8601String(),
-        ),
-        closedAt: DateTime.parse(
-          map['closed_at'] ??
-              map['closedAt'] ??
-              DateTime.now().toIso8601String(),
-        ),
+        openedAt:
+            DateTime.tryParse(
+              (map['opened_at'] ?? map['openedAt'] ?? '').toString(),
+            ) ??
+            DateTime.now(),
+        closedAt:
+            DateTime.tryParse(
+              (map['closed_at'] ?? map['closedAt'] ?? '').toString(),
+            ) ??
+            DateTime.now(),
         startingBalance: _toDouble(
           map['opening_balance'] ?? map['starting_balance'],
         ),
@@ -594,17 +594,10 @@ class ApiCashRepository implements CashRepository {
         status: map['status'] as String? ?? 'closed',
         note: map['note'],
       );
-    } catch (_) {
-      return CashShift(
-        id: 'sh-closed',
-        openedAt: DateTime.now().subtract(const Duration(hours: 4)),
-        closedAt: DateTime.now(),
-        startingBalance: 5000.0,
-        endingBalance: endingBalance,
-        isOpen: false,
-        cashierName: 'role_director',
-        registerName: 'cash_default_register',
-        status: 'closed',
+    } catch (e) {
+      if (e is RepositoryFailure) rethrow;
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -748,33 +741,10 @@ class ApiCashRepository implements CashRepository {
           net: _toDouble(map['net']),
         );
       }).toList();
-    } catch (_) {
-      return const [
-        CashSummary(
-          registerId: 'reg-1',
-          registerName: 'cash_default_register',
-          hasOpenShift: false,
-          income: 279359.0,
-          expense: 20000.0,
-          net: 259359.0,
-        ),
-        CashSummary(
-          registerId: 'reg-2',
-          registerName: 'Касса №2',
-          hasOpenShift: false,
-          income: 10000.0,
-          expense: 20100.0,
-          net: -10100.0,
-        ),
-        CashSummary(
-          registerId: 'reg-3',
-          registerName: 'iiko',
-          hasOpenShift: false,
-          income: 160452.90,
-          expense: 0.0,
-          net: 160452.90,
-        ),
-      ];
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
     }
   }
 
@@ -784,21 +754,21 @@ class ApiCashRepository implements CashRepository {
       final response = await _dio.get('/cash/shifts');
       final list = response.data as List<dynamic>;
 
-      return list.map((item) {
-        final map = item as Map<String, dynamic>;
+      return list.whereType<Map>().map((raw) {
+        final map = Map<String, dynamic>.from(raw);
         final closedAtValue = map['closed_at'] ?? map['closedAt'];
         final isOpen = _isOpenShift(map);
         final statusStr =
             map['status'] as String? ?? (isOpen ? 'open' : 'closed');
         return CashShift(
           id: (map['id'] ?? '').toString(),
-          openedAt: DateTime.parse(
-            map['opened_at'] ??
-                map['openedAt'] ??
-                DateTime.now().toIso8601String(),
-          ),
+          openedAt:
+              DateTime.tryParse(
+                (map['opened_at'] ?? map['openedAt'] ?? '').toString(),
+              ) ??
+              DateTime.now(),
           closedAt: closedAtValue != null
-              ? DateTime.parse(closedAtValue)
+              ? DateTime.tryParse(closedAtValue.toString())
               : null,
           startingBalance: _toDouble(
             map['opening_balance'] ?? map['starting_balance'],
@@ -818,86 +788,10 @@ class ApiCashRepository implements CashRepository {
           note: map['note'],
         );
       }).toList();
-    } catch (_) {
-      return [
-        CashShift(
-          id: 'sh-1',
-          registerName: 'cash_default_register',
-          cashierName: 'role_director',
-          openedAt: DateTime(2026, 7, 27, 18, 55),
-          closedAt: DateTime(2026, 7, 27, 18, 55),
-          startingBalance: 5000.0,
-          difference: 100.0,
-          isOpen: false,
-          status: 'closed',
-        ),
-        CashShift(
-          id: 'sh-2',
-          registerName: 'cash_default_register',
-          cashierName: 'role_director',
-          openedAt: DateTime(2026, 7, 25, 12, 36),
-          closedAt: DateTime(2026, 7, 25, 12, 36),
-          startingBalance: 5000.0,
-          difference: 0.0,
-          isOpen: false,
-          status: 'closed',
-        ),
-        CashShift(
-          id: 'sh-3',
-          registerName: 'cash_default_register',
-          cashierName: 'role_director',
-          openedAt: DateTime(2026, 7, 20, 15, 29),
-          closedAt: DateTime(2026, 7, 25, 9, 18),
-          startingBalance: 5000.0,
-          difference: 200.0,
-          isOpen: false,
-          status: 'closed',
-        ),
-        CashShift(
-          id: 'sh-4',
-          registerName: 'cash_default_register',
-          cashierName: 'role_director',
-          openedAt: DateTime(2026, 7, 20, 15, 0),
-          closedAt: DateTime(2026, 7, 20, 15, 20),
-          startingBalance: 5000.0,
-          difference: -5000.0,
-          isOpen: false,
-          status: 'closed',
-        ),
-        CashShift(
-          id: 'sh-5',
-          registerName: 'cash_default_register',
-          cashierName: 'role_director',
-          openedAt: DateTime(2026, 7, 18, 14, 59),
-          closedAt: DateTime(2026, 7, 18, 15, 1),
-          startingBalance: 5000.0,
-          difference: 1000.0,
-          isOpen: false,
-          status: 'closed',
-        ),
-        CashShift(
-          id: 'sh-6',
-          registerName: 'cash_default_register',
-          cashierName: 'role_director',
-          openedAt: DateTime(2026, 7, 13, 9, 11),
-          closedAt: DateTime(2026, 7, 18, 14, 53),
-          startingBalance: 5000.0,
-          difference: -4945.0,
-          isOpen: false,
-          status: 'closed',
-        ),
-        CashShift(
-          id: 'sh-7',
-          registerName: 'cash_default_register',
-          cashierName: 'role_director',
-          openedAt: DateTime(2026, 7, 2, 11, 49),
-          closedAt: DateTime(2026, 7, 8, 10, 7),
-          startingBalance: 5000.0,
-          difference: 2500.0,
-          isOpen: false,
-          status: 'closed',
-        ),
-      ];
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
     }
   }
 
@@ -907,20 +801,18 @@ class ApiCashRepository implements CashRepository {
       final response = await _dio.get('/cash/registers');
       final list = response.data as List<dynamic>;
 
-      return list.map((item) {
-        final map = item as Map<String, dynamic>;
+      return list.whereType<Map>().map((raw) {
+        final map = Map<String, dynamic>.from(raw);
         return CashRegister(
           id: (map['id'] ?? '').toString(),
           name: map['name'] ?? 'Касса',
           location: map['location'],
         );
       }).toList();
-    } catch (_) {
-      return const [
-        CashRegister(id: 'reg-1', name: 'Главная касса'),
-        CashRegister(id: 'reg-2', name: 'Касса №2'),
-        CashRegister(id: 'reg-3', name: 'iiko'),
-      ];
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
     }
   }
 
@@ -1136,11 +1028,17 @@ class ApiCashRepository implements CashRepository {
 
   @override
   Future<bool> getPosPinStatus() async {
-    final response = await _dio.get('/cash/pos/pin');
-    final data = response.data is Map
-        ? Map<String, dynamic>.from(response.data as Map)
-        : <String, dynamic>{};
-    return data['is_set'] == true;
+    try {
+      final response = await _dio.get('/cash/pos/pin');
+      final data = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{};
+      return data['is_set'] == true;
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
   }
 
   @override
@@ -1182,50 +1080,56 @@ class ApiCashRepository implements CashRepository {
 
   @override
   Future<PosEditsPage> getPosEdits({int page = 1, int size = 50}) async {
-    final response = await _dio.get(
-      '/cash/pos/edits',
-      queryParameters: {'page': page, 'size': size},
-    );
-    final data = response.data is Map
-        ? Map<String, dynamic>.from(response.data as Map)
-        : <String, dynamic>{};
-    final rawItems = data['items'] is List ? data['items'] as List : const [];
-    return PosEditsPage(
-      total: (data['total'] as num?)?.toInt() ?? rawItems.length,
-      items: rawItems.whereType<Map>().map((raw) {
-        final m = Map<String, dynamic>.from(raw);
-        final cartRaw = m['cart'] is List ? m['cart'] as List : const [];
-        return PosEditRecord(
-          id: (m['id'] ?? '').toString(),
-          createdAt:
-              DateTime.tryParse((m['created_at'] ?? '').toString()) ??
-              DateTime.now(),
-          userName: m['user_name']?.toString(),
-          kind: (m['kind'] ?? '').toString(),
-          registerName: m['register_name']?.toString(),
-          productName: m['product_name']?.toString(),
-          productBarcode: m['product_barcode']?.toString(),
-          qtyBefore: m['qty_before'] == null
-              ? null
-              : _toDouble(m['qty_before']),
-          qtyAfter: m['qty_after'] == null ? null : _toDouble(m['qty_after']),
-          qtyRemoved: m['qty_removed'] == null
-              ? null
-              : _toDouble(m['qty_removed']),
-          amountRemoved: m['amount_removed'] == null
-              ? null
-              : _toDouble(m['amount_removed']),
-          cart: cartRaw.whereType<Map>().map((lineRaw) {
-            final line = Map<String, dynamic>.from(lineRaw);
-            return PosCartLine(
-              name: (line['name'] ?? '').toString(),
-              barcode: line['barcode']?.toString(),
-              qty: _toDouble(line['qty']),
-              price: _toDouble(line['price']),
-            );
-          }).toList(),
-        );
-      }).toList(),
-    );
+    try {
+      final response = await _dio.get(
+        '/cash/pos/edits',
+        queryParameters: {'page': page, 'size': size},
+      );
+      final data = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{};
+      final rawItems = data['items'] is List ? data['items'] as List : const [];
+      return PosEditsPage(
+        total: (data['total'] as num?)?.toInt() ?? rawItems.length,
+        items: rawItems.whereType<Map>().map((raw) {
+          final m = Map<String, dynamic>.from(raw);
+          final cartRaw = m['cart'] is List ? m['cart'] as List : const [];
+          return PosEditRecord(
+            id: (m['id'] ?? '').toString(),
+            createdAt:
+                DateTime.tryParse((m['created_at'] ?? '').toString()) ??
+                DateTime.now(),
+            userName: m['user_name']?.toString(),
+            kind: (m['kind'] ?? '').toString(),
+            registerName: m['register_name']?.toString(),
+            productName: m['product_name']?.toString(),
+            productBarcode: m['product_barcode']?.toString(),
+            qtyBefore: m['qty_before'] == null
+                ? null
+                : _toDouble(m['qty_before']),
+            qtyAfter: m['qty_after'] == null ? null : _toDouble(m['qty_after']),
+            qtyRemoved: m['qty_removed'] == null
+                ? null
+                : _toDouble(m['qty_removed']),
+            amountRemoved: m['amount_removed'] == null
+                ? null
+                : _toDouble(m['amount_removed']),
+            cart: cartRaw.whereType<Map>().map((lineRaw) {
+              final line = Map<String, dynamic>.from(lineRaw);
+              return PosCartLine(
+                name: (line['name'] ?? '').toString(),
+                barcode: line['barcode']?.toString(),
+                qty: _toDouble(line['qty']),
+                price: _toDouble(line['price']),
+              );
+            }).toList(),
+          );
+        }).toList(),
+      );
+    } catch (e) {
+      throw RepositoryFailure(
+        userFacingError(e, fallback: ErrorKeys.loadFailed),
+      );
+    }
   }
 }

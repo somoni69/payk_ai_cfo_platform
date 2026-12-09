@@ -62,6 +62,23 @@ class CrmScreen extends StatelessWidget {
   }
 }
 
+/// Pull-to-refresh: waits for the reload to actually finish. The first
+/// emission is the same data flagged `isRefreshing`, which must not stop the
+/// spinner; errors and timeouts end it too instead of throwing.
+Future<void> _refreshCrm(CrmBloc bloc) async {
+  bloc.add(const LoadCrmData(forceRefresh: true));
+  try {
+    await bloc.stream
+        .firstWhere(
+          (state) =>
+              state is CrmError || (state is CrmLoaded && !state.isRefreshing),
+        )
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {
+    // Timeout / closed bloc: stop the indicator.
+  }
+}
+
 class CrmView extends StatefulWidget {
   const CrmView({super.key});
 
@@ -70,11 +87,8 @@ class CrmView extends StatefulWidget {
 }
 
 class _CrmViewState extends State<CrmView> {
-  Future<void> _refresh(BuildContext context) {
-    final bloc = context.read<CrmBloc>();
-    bloc.add(const LoadCrmData(forceRefresh: true));
-    return bloc.stream.firstWhere((state) => state is! CrmLoading);
-  }
+  Future<void> _refresh(BuildContext context) =>
+      _refreshCrm(context.read<CrmBloc>());
 
   UserRole? _role(BuildContext context) {
     final auth = context.watch<AuthBloc>().state;
@@ -632,11 +646,8 @@ class _CrmSectionScreenState extends State<CrmSectionScreen> {
     super.dispose();
   }
 
-  Future<void> _refresh(BuildContext context) {
-    final bloc = context.read<CrmBloc>();
-    bloc.add(const LoadCrmData(forceRefresh: true));
-    return bloc.stream.firstWhere((state) => state is! CrmLoading);
-  }
+  Future<void> _refresh(BuildContext context) =>
+      _refreshCrm(context.read<CrmBloc>());
 
   @override
   Widget build(BuildContext context) {
@@ -656,14 +667,27 @@ class _CrmSectionScreenState extends State<CrmSectionScreen> {
             CrmSection.clients =>
               previous.clients != current.clients ||
                   previous.clientFilters != current.clientFilters ||
-                  previous.clientsPage != current.clientsPage,
-            CrmSection.funnel => previous.deals != current.deals,
+                  previous.clientsPage != current.clientsPage ||
+                  previous.isRefreshing != current.isRefreshing ||
+                  previous.pickClients != current.pickClients,
+            CrmSection.funnel =>
+              previous.deals != current.deals ||
+                  previous.pickClients != current.pickClients,
             CrmSection.loyalty =>
               previous.loyaltySummary != current.loyaltySummary ||
-                  previous.loyaltyTxns != current.loyaltyTxns,
+                  previous.loyaltyTxns != current.loyaltyTxns ||
+                  previous.loyaltyTxnsLoading != current.loyaltyTxnsLoading ||
+                  previous.loyaltyTxnsLoadingMore !=
+                      current.loyaltyTxnsLoadingMore ||
+                  previous.loyaltyFilterClientId !=
+                      current.loyaltyFilterClientId ||
+                  previous.pickClients != current.pickClients,
             CrmSection.reactivation =>
               previous.reactivation != current.reactivation,
-            CrmSection.churn => previous.churn != current.churn,
+            CrmSection.churn =>
+              previous.churn != current.churn ||
+                  previous.churnAnalyzing != current.churnAnalyzing ||
+                  previous.churnAdvice != current.churnAdvice,
             CrmSection.birthdays => previous.birthdays != current.birthdays,
           };
         }
@@ -722,6 +746,7 @@ class _CrmSectionScreenState extends State<CrmSectionScreen> {
                       _searchDebounce = Timer(
                         const Duration(milliseconds: 350),
                         () {
+                          if (!mounted) return;
                           context.read<CrmBloc>().add(
                             ClientFiltersChanged(query: q),
                           );
@@ -1816,133 +1841,140 @@ class _ChurnTab extends StatelessWidget {
     final language = context.watch<LanguageCubit>();
     final oCcy = localizedDecimalFormat(context);
 
-    return RefreshIndicator(
-      onRefresh: onRefresh,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (state.churnAdvice != null) ...[
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: colors.accentAmber),
+    final header = <Widget>[
+      if (state.churnAdvice != null) ...[
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: colors.accentAmber),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                language.translate('crm_ai_advice'),
+                style: textStyles.bodySans.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: colors.accentAmber,
+                  fontSize: 14.5,
+                ),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              const SizedBox(height: 8),
+              Text(
+                state.churnAdvice!.advice,
+                style: textStyles.bodySans.copyWith(fontSize: 13.5),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+      if (state.churnAnalyzing)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 12),
+          child: LinearProgressIndicator(),
+        ),
+      if (state.churn.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 48),
+          child: Center(
+            child: Text(
+              language.translate('crm_no_churn'),
+              style: textStyles.bodySans.copyWith(color: colors.textTooltip),
+            ),
+          ),
+        ),
+    ];
+
+    // Lazily built rows: the churn list can be long.
+    Widget buildRow(CrmClient c) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: colors.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Text(
-                    language.translate('crm_ai_advice'),
-                    style: textStyles.bodySans.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: colors.accentAmber,
-                      fontSize: 14.5,
+                  Expanded(
+                    child: Text(
+                      c.fullName,
+                      style: textStyles.bodySans.copyWith(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    state.churnAdvice!.advice,
-                    style: textStyles.bodySans.copyWith(fontSize: 13.5),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.accentRed.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      language.translate('crm_churn_risk'),
+                      style: textStyles.captionSans.copyWith(
+                        color: colors.accentRed,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 11.5,
+                      ),
+                    ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 12),
-          ],
-          if (state.churnAnalyzing)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: LinearProgressIndicator(),
-            ),
-          if (state.churn.isEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 48),
-              child: Center(
-                child: Text(
-                  language.translate('crm_no_churn'),
-                  style: textStyles.bodySans.copyWith(
-                    color: colors.textTooltip,
-                  ),
+              const SizedBox(height: 4),
+              Text(
+                'LTV ${oCcy.format(c.totalSpent)} TJS',
+                style: textStyles.bodyMono.copyWith(
+                  fontSize: 13,
+                  color: colors.textSecondary,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-            )
-          else
-            ...state.churn.map((c) {
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: colors.surface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: colors.border),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              c.fullName,
-                              style: textStyles.bodySans.copyWith(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 15,
-                              ),
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colors.accentRed.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              language.translate('crm_churn_risk'),
-                              style: textStyles.captionSans.copyWith(
-                                color: colors.accentRed,
-                                fontWeight: FontWeight.w600,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'LTV ${oCcy.format(c.totalSpent)} TJS',
-                        style: textStyles.bodyMono.copyWith(
-                          fontSize: 13,
-                          color: colors.textSecondary,
-                          fontWeight: FontWeight.w500,
+              if (canWrite) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: state.churnAnalyzing
+                      ? null
+                      : () => context.read<CrmBloc>().add(
+                          AnalyzeChurnRequested(c.id),
                         ),
-                      ),
-                      if (canWrite) ...[
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: () => context.read<CrmBloc>().add(
-                            AnalyzeChurnRequested(c.id),
-                          ),
-                          icon: const Icon(TablerIcons.brain, size: 16),
-                          label: Text(
-                            language.translate('crm_ai_analyze'),
-                            style: textStyles.captionSans.copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
+                  icon: const Icon(TablerIcons.brain, size: 16),
+                  label: Text(
+                    language.translate('crm_ai_analyze'),
+                    style: textStyles.captionSans.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12.5,
+                    ),
                   ),
                 ),
-              );
-            }),
-        ],
+              ],
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: onRefresh,
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        itemCount: header.length + state.churn.length,
+        itemBuilder: (context, index) => index < header.length
+            ? header[index]
+            : buildRow(state.churn[index - header.length]),
       ),
     );
   }

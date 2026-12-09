@@ -29,6 +29,7 @@ class LoyaltyOnecConnectionsSection extends StatefulWidget {
 class _LoyaltyOnecConnectionsSectionState
     extends State<LoyaltyOnecConnectionsSection> {
   var _loading = true;
+  var _busy = false;
   String? _error;
   Map<String, OnecConnection> _conns = const {};
   final _checks = <String, String>{};
@@ -106,10 +107,13 @@ class _LoyaltyOnecConnectionsSectionState
     final urlText = url.text.trim();
     final loginText = login.text.trim();
     final passText = pass.text;
-    url.dispose();
-    login.dispose();
-    pass.dispose();
-    if (ok != true || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      url.dispose();
+      login.dispose();
+      pass.dispose();
+    });
+    if (ok != true || !mounted || _busy) return;
+    _busy = true;
     try {
       await context.read<LoyaltyRepository>().saveOnecConnection(
         fmt,
@@ -117,10 +121,13 @@ class _LoyaltyOnecConnectionsSectionState
         login: loginText,
         password: passText.isEmpty ? null : passText,
       );
+      if (!mounted) return;
       await _load();
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
+    } finally {
+      _busy = false;
     }
   }
 
@@ -144,12 +151,36 @@ class _LoyaltyOnecConnectionsSectionState
   }
 
   Future<void> _reset(String fmt) async {
+    if (_busy) return;
+    final language = context.read<LanguageCubit>();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlg) => AlertDialog(
+        title: Text(language.translate('loyalty_onec_reset')),
+        content: Text(loyaltyFormatLabel(language, fmt)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlg, false),
+            child: Text(language.translate('common_cancel')),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dlg, true),
+            child: Text(language.translate('common_delete')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _busy) return;
+    _busy = true;
     try {
       await context.read<LoyaltyRepository>().resetOnecConnection(fmt);
+      if (!mounted) return;
       await _load();
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
+    } finally {
+      _busy = false;
     }
   }
 

@@ -110,12 +110,17 @@ class _NotificationsViewState extends State<NotificationsView> {
         ),
       ),
       body: BlocConsumer<NotificationsBloc, NotificationsState>(
+        listenWhen: (previous, current) =>
+            current is NotificationsLoaded &&
+            current.errorMessage != null &&
+            (previous is! NotificationsLoaded ||
+                previous.errorMessage != current.errorMessage),
         listener: (context, state) {
           if (state is NotificationsLoaded && state.errorMessage != null) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  languageCubit.translateMessage(state.errorMessage!),
+                  languageCubit.resolveMessage(state.errorMessage!),
                 ),
               ),
             );
@@ -164,20 +169,35 @@ class _NotificationsViewState extends State<NotificationsView> {
           if (state is NotificationsLoaded) {
             final unreadNotifications = state.notifications
                 .where((n) => !n.isRead)
-                .toList();
+                .toList(growable: false);
 
-            final visibleNotifications = unreadNotifications
-                .take(_visibleNotifications)
+            // Bucket by severity BEFORE paginating so high-volume info logs
+            // never bury critical overdue-task or night-operation alerts.
+            final allCritical = <AppNotification>[];
+            final allImportant = <AppNotification>[];
+            final allInfo = <AppNotification>[];
+            for (final n in unreadNotifications) {
+              switch (n.severity) {
+                case NotificationSeverity.critical:
+                  allCritical.add(n);
+                case NotificationSeverity.important:
+                  allImportant.add(n);
+                case NotificationSeverity.info:
+                  allInfo.add(n);
+              }
+            }
+            var remaining = _visibleNotifications;
+            final criticalAlerts = allCritical
+                .take(remaining)
                 .toList(growable: false);
-            final criticalAlerts = visibleNotifications
-                .where((n) => n.severity == NotificationSeverity.critical)
-                .toList(growable: false);
-            final importantAlerts = visibleNotifications
-                .where((n) => n.severity == NotificationSeverity.important)
-                .toList(growable: false);
-            final infoAlerts = visibleNotifications
-                .where((n) => n.severity == NotificationSeverity.info)
-                .toList(growable: false);
+            remaining -= criticalAlerts.length;
+            final importantAlerts = remaining > 0
+                ? allImportant.take(remaining).toList(growable: false)
+                : const <AppNotification>[];
+            remaining -= importantAlerts.length;
+            final infoAlerts = remaining > 0
+                ? allInfo.take(remaining).toList(growable: false)
+                : const <AppNotification>[];
 
             return RefreshIndicator(
               onRefresh: _refreshNotifications,

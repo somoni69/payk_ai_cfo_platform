@@ -28,10 +28,15 @@ class PaykLogo extends StatelessWidget {
     final assetPath = isDark ? darkAssetPath : lightAssetPath;
     final effectiveColor = color ?? (isDark ? colors.textPrimary : null);
 
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+    final effectiveCacheHeight =
+        cacheHeight ??
+        (cacheWidth == null ? (height * dpr).ceil().clamp(1, 1024) : null);
+
     return Image.asset(
       assetPath,
       height: height,
-      cacheHeight: cacheHeight,
+      cacheHeight: effectiveCacheHeight,
       cacheWidth: cacheWidth,
       fit: BoxFit.contain,
       filterQuality: FilterQuality.high,

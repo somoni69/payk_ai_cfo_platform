@@ -12,6 +12,7 @@ import '../../../features/branches/bloc/branches_event.dart';
 import '../../../features/branches/bloc/branches_state.dart';
 import '../../../features/branches/domain/branch_models.dart';
 import '../../../features/branches/domain/branches_repository.dart';
+import '../../../presentation/widgets/confirm_dialog.dart';
 import '../../../presentation/widgets/ledger_bottom_sheet.dart';
 import '../../../presentation/widgets/ledger_fab.dart';
 import '../../../presentation/widgets/ledger_shimmer.dart';
@@ -83,10 +84,18 @@ class BranchesView extends StatelessWidget {
             )
           : null,
       body: BlocConsumer<BranchesBloc, BranchesState>(
+        listenWhen: (previous, current) =>
+            current is BranchesLoaded &&
+            current.message != null &&
+            (previous is! BranchesLoaded ||
+                previous.messageNonce != current.messageNonce),
         listener: (context, state) {
           if (state is BranchesLoaded && state.message != null) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(locale.translateMessage(state.message!))),
+              SnackBar(
+                content: Text(locale.translateMessage(state.message!)),
+                backgroundColor: state.isError ? colors.accentRed : null,
+              ),
             );
           }
         },
@@ -95,7 +104,34 @@ class BranchesView extends StatelessWidget {
             return const BranchesOverviewShimmer();
           }
           if (state is BranchesError) {
-            return Center(child: Text(locale.translateMessage(state.message)));
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      TablerIcons.alert_circle,
+                      size: 40,
+                      color: colors.accentRed,
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      locale.translateMessage(state.message),
+                      textAlign: TextAlign.center,
+                      style: textStyles.bodySans,
+                    ),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () => context.read<BranchesBloc>().add(
+                        const LoadBranches(forceRefresh: true),
+                      ),
+                      child: Text(locale.translate('common_retry')),
+                    ),
+                  ],
+                ),
+              ),
+            );
           }
           if (state is BranchesLoaded) {
             if (state.branches.isEmpty) {
@@ -110,11 +146,20 @@ class BranchesView extends StatelessWidget {
             }
             return RefreshIndicator(
               onRefresh: () async {
-                context.read<BranchesBloc>().add(
-                  const LoadBranches(forceRefresh: true),
-                );
+                final bloc = context.read<BranchesBloc>();
+                bloc.add(const LoadBranches(forceRefresh: true));
+                try {
+                  await bloc.stream
+                      .firstWhere(
+                        (s) => s is BranchesLoaded || s is BranchesError,
+                      )
+                      .timeout(const Duration(seconds: 15));
+                } catch (_) {
+                  // Timeout / closed bloc: stop the indicator.
+                }
               },
               child: ListView.separated(
+                physics: const AlwaysScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 88),
                 itemCount: state.branches.length,
                 separatorBuilder: (context, index) =>
@@ -429,6 +474,7 @@ class _BranchFormSheetState extends State<_BranchFormSheet> {
                         : null,
                     address: _addressCtrl.text.trim(),
                     phone: _phoneCtrl.text.trim(),
+                    isActive: _isActive,
                   ),
                 );
               } else {
@@ -456,7 +502,13 @@ class _BranchFormSheetState extends State<_BranchFormSheet> {
             width: double.infinity,
             height: kLedgerModalButtonHeight,
             child: OutlinedButton.icon(
-              onPressed: () {
+              onPressed: () async {
+                final confirmed = await showConfirmDialog(
+                  context,
+                  title: locale.translate('common_delete_confirm_title'),
+                  message: editing.name,
+                );
+                if (!confirmed || !context.mounted) return;
                 widget.branchesBloc.add(DeleteBranchRequested(editing.id));
                 Navigator.pop(context);
               },

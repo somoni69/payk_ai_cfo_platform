@@ -222,13 +222,17 @@ class CashFlowChartPainter extends CustomPainter {
     const double dashWidth = 3.0;
     const double dashSpace = 3.0;
 
+    final path = Path();
     double startX = p1.dx;
     final double y = p1.dy;
 
     while (startX < p2.dx) {
-      canvas.drawLine(Offset(startX, y), Offset(startX + dashWidth, y), paint);
+      final endX = (startX + dashWidth).clamp(p1.dx, p2.dx);
+      path.moveTo(startX, y);
+      path.lineTo(endX, y);
       startX += dashWidth + dashSpace;
     }
+    canvas.drawPath(path, paint);
   }
 
   @override
@@ -236,6 +240,9 @@ class CashFlowChartPainter extends CustomPainter {
       oldDelegate.points != points ||
       oldDelegate.greenColor != greenColor ||
       oldDelegate.redColor != redColor ||
+      oldDelegate.gridColor != gridColor ||
+      oldDelegate.surfaceColor != surfaceColor ||
+      oldDelegate.textStyle != textStyle ||
       oldDelegate.thousandSuffix != thousandSuffix ||
       oldDelegate.locale != locale;
 }

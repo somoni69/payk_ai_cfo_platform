@@ -1,6 +1,10 @@
 import 'dart:async';
 
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/network/user_facing_error.dart';
+import '../../../core/observability/app_error_reporter.dart';
 import '../domain/user_models.dart';
 import '../domain/users_repository.dart';
 import 'users_event.dart';
@@ -21,11 +25,19 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
     on<UsersSearchChanged>(_onUsersSearchChanged);
     on<_DebouncedUsersSearch>(_onDebouncedUsersSearch);
     on<_RefreshUsers>(_onRefreshUsers);
-    on<CreateUserRequested>(_onCreateUserRequested);
-    on<UpdateUserRequested>(_onUpdateUserRequested);
-    on<DeleteUserRequested>(_onDeleteUserRequested);
-    on<LoadPermissionsMatrix>(_onLoadPermissionsMatrix);
-    on<TogglePermissionRequested>(_onTogglePermission);
+    // Mutations queue: two quick taps (or toggles) must not race each other
+    // and overwrite the newer result with an older one.
+    on<CreateUserRequested>(_onCreateUserRequested, transformer: sequential());
+    on<UpdateUserRequested>(_onUpdateUserRequested, transformer: sequential());
+    on<DeleteUserRequested>(_onDeleteUserRequested, transformer: sequential());
+    on<LoadPermissionsMatrix>(
+      _onLoadPermissionsMatrix,
+      transformer: restartable(),
+    );
+    on<TogglePermissionRequested>(
+      _onTogglePermission,
+      transformer: sequential(),
+    );
   }
 
   Future<void> refresh({String? search}) {
@@ -120,8 +132,7 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
           isLoading: false,
           isSearching: false,
           isRefreshing: false,
-          errorMessage:
-              'Не удалось загрузить пользователей. Проверьте соединение.',
+          errorMessage: userFacingError(e, fallback: ErrorKeys.loadFailed),
         ),
       );
     } finally {
@@ -131,7 +142,7 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
     }
   }
 
-  void _onCreateUserRequested(
+  Future<void> _onCreateUserRequested(
     CreateUserRequested event,
     Emitter<UsersState> emit,
   ) async {
@@ -149,26 +160,29 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
         active: event.active,
         twoFactor: event.twoFactor,
       );
+      if (emit.isDone) return;
 
-      final updated = List<UserProfile>.from(state.users)..add(user);
+      // Re-read the state after the await: a refresh may have landed.
+      final updated = [...state.users.where((u) => u.id != user.id), user];
       emit(
         state.copyWith(
           isSubmitting: false,
           users: updated,
-          successMessage: 'Пользователь успешно создан',
+          successMessage: 'users_toast_created',
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isSubmitting: false,
-          errorMessage: 'Не удалось создать пользователя. Проверьте данные.',
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
     }
   }
 
-  void _onUpdateUserRequested(
+  Future<void> _onUpdateUserRequested(
     UpdateUserRequested event,
     Emitter<UsersState> emit,
   ) async {
@@ -186,6 +200,7 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
         active: event.active,
         twoFactor: event.twoFactor,
       );
+      if (emit.isDone) return;
 
       final updated = state.users
           .map((u) => u.id == event.id ? user : u)
@@ -194,35 +209,45 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
         state.copyWith(
           isSubmitting: false,
           users: updated,
-          successMessage: 'Данные пользователя сохранены',
+          successMessage: 'users_toast_updated',
         ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isSubmitting: false,
-          errorMessage: 'Не удалось обновить пользователя. Проверьте данные.',
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
     }
   }
 
-  void _onDeleteUserRequested(
+  Future<void> _onDeleteUserRequested(
     DeleteUserRequested event,
     Emitter<UsersState> emit,
   ) async {
-    emit(state.copyWith(clearError: true, clearSuccess: true));
+    emit(
+      state.copyWith(isSubmitting: true, clearError: true, clearSuccess: true),
+    );
     try {
       await _repository.deleteUser(event.id);
+      if (emit.isDone) return;
       final updated = state.users.where((u) => u.id != event.id).toList();
 
       emit(
-        state.copyWith(users: updated, successMessage: 'Пользователь удален'),
+        state.copyWith(
+          isSubmitting: false,
+          users: updated,
+          successMessage: 'users_toast_deleted',
+        ),
       );
     } catch (e) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
-          errorMessage: 'Не удалось удалить пользователя. Повторите попытку.',
+          isSubmitting: false,
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
     }
@@ -238,14 +263,16 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
     );
     try {
       final matrix = await _repository.getPermissionMatrix();
+      if (emit.isDone) return;
       emit(
         state.copyWith(permissionMatrix: matrix, isPermissionsLoading: false),
       );
     } catch (e) {
+      if (emit.isDone) return;
       emit(
         state.copyWith(
           isPermissionsLoading: false,
-          permissionsError: e.toString(),
+          permissionsError: userFacingError(e, fallback: ErrorKeys.loadFailed),
         ),
       );
     }
@@ -331,24 +358,35 @@ class UsersBloc extends Bloc<UsersEvent, UsersState> {
 
     try {
       final saved = await _repository.updatePermissions([next]);
+      if (emit.isDone) return;
       emit(state.copyWith(permissionMatrix: saved, isPermissionSaving: false));
     } catch (e) {
+      final message = userFacingError(e, fallback: ErrorKeys.saveFailed);
       // Revert by reloading from server
       try {
         final reloaded = await _repository.getPermissionMatrix();
+        if (emit.isDone) return;
         emit(
           state.copyWith(
             permissionMatrix: reloaded,
             isPermissionSaving: false,
-            permissionsError: e.toString(),
+            permissionsError: message,
           ),
         );
-      } catch (_) {
+      } catch (reloadError, stackTrace) {
+        unawaited(
+          AppErrorReporter.capture(
+            reloadError,
+            stackTrace,
+            context: 'users_permissions_revert',
+          ),
+        );
+        if (emit.isDone) return;
         emit(
           state.copyWith(
             permissionMatrix: matrix,
             isPermissionSaving: false,
-            permissionsError: e.toString(),
+            permissionsError: message,
           ),
         );
       }

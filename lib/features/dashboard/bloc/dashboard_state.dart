@@ -29,6 +29,7 @@ class DashboardLoaded extends DashboardState {
   final Map<DashboardSection, String> sectionErrors;
   final String? overviewError;
   final String? actionMessage;
+  final int actionMessageNonce;
   final DateTime? reportDateFrom;
   final DateTime? reportDateTo;
   final String? planPeriod;
@@ -51,6 +52,7 @@ class DashboardLoaded extends DashboardState {
     this.sectionErrors = const {},
     this.overviewError,
     this.actionMessage,
+    this.actionMessageNonce = 0,
     this.reportDateFrom,
     this.reportDateTo,
     this.planPeriod,
@@ -76,6 +78,7 @@ class DashboardLoaded extends DashboardState {
     bool clearOverviewError = false,
     String? actionMessage,
     bool clearActionMessage = false,
+    int? actionMessageNonce,
     DateTime? reportDateFrom,
     DateTime? reportDateTo,
     String? planPeriod,
@@ -103,6 +106,7 @@ class DashboardLoaded extends DashboardState {
       actionMessage: clearActionMessage
           ? null
           : (actionMessage ?? this.actionMessage),
+      actionMessageNonce: actionMessageNonce ?? this.actionMessageNonce,
       reportDateFrom: clearReportDates
           ? reportDateFrom
           : (reportDateFrom ?? this.reportDateFrom),
@@ -132,6 +136,7 @@ class DashboardLoaded extends DashboardState {
     sectionErrors,
     overviewError,
     actionMessage,
+    actionMessageNonce,
     reportDateFrom,
     reportDateTo,
     planPeriod,

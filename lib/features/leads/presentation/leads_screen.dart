@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../../core/observability/app_error_reporter.dart';
+import '../../../core/platform/temp_file_cleanup.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../auth/bloc/auth_bloc.dart';
 import '../../auth/bloc/auth_state.dart';
@@ -31,6 +32,9 @@ class _LeadsScreenState extends State<LeadsScreen> {
   final _search = TextEditingController();
   Timer? _debounce;
   var _loading = true;
+  var _exporting = false;
+  var _bankLoaded = false;
+  var _loadSeq = 0;
   String? _error;
   var _query = '';
   String? _status;
@@ -53,24 +57,33 @@ class _LeadsScreenState extends State<LeadsScreen> {
 
   LeadsRepository get _repo => context.read<LeadsRepository>();
 
-  Future<void> _load() async {
-    if (mounted && !_loading) {
+  Future<void> _load({bool showSpinner = true}) async {
+    final seq = ++_loadSeq;
+    if (mounted && (showSpinner && _rows.isEmpty)) {
       setState(() {
         _loading = true;
         _error = null;
       });
+    } else if (mounted && _error != null) {
+      setState(() => _error = null);
     }
     try {
-      final summary = await _repo.getSummary();
-      final rows = await _repo.listLeads(query: _query, status: _status);
-      DemoBank bank = _bank;
-      try {
-        bank = await _repo.getBank();
-      } catch (e, st) {
-        // The bank strip is secondary; leads and summary still show.
-        AppErrorReporter.reportOptional(e, st, context: 'leads_bank');
-      }
-      if (!mounted) return;
+      final results = await Future.wait<Object>([
+        _repo.getSummary(),
+        _repo.listLeads(query: _query, status: _status),
+        if (!_bankLoaded)
+          _repo.getBank().catchError((Object e, StackTrace st) {
+            AppErrorReporter.reportOptional(e, st, context: 'leads_bank');
+            return _bank;
+          })
+        else
+          Future<DemoBank>.value(_bank),
+      ]);
+      if (!mounted || seq != _loadSeq) return;
+      final summary = results[0] as LeadSummary;
+      final rows = results[1] as List<LeadRow>;
+      final bank = results[2] as DemoBank;
+      _bankLoaded = true;
       setState(() {
         _summary = summary;
         _rows = rows;
@@ -79,7 +92,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _loading = false;
         _error = _errorText(context, error);
@@ -88,12 +101,18 @@ class _LeadsScreenState extends State<LeadsScreen> {
   }
 
   Future<void> _export() async {
+    if (_exporting) return;
+    _exporting = true;
     final language = context.read<LanguageCubit>();
+    final origin = shareOriginFromContext(context);
     try {
       final bytes = await _repo.exportXlsx(query: _query, status: _status);
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/payk-leads.xlsx');
+      final file = File(
+        '${dir.path}/payk-leads-${DateTime.now().millisecondsSinceEpoch}.xlsx',
+      );
       await file.writeAsBytes(bytes, flush: true);
+      scheduleTempFileDeletion(file);
       await SharePlus.instance.share(
         ShareParams(
           files: [
@@ -103,11 +122,14 @@ class _LeadsScreenState extends State<LeadsScreen> {
                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             ),
           ],
+          sharePositionOrigin: origin,
         ),
       );
     } catch (error) {
       if (!mounted) return;
       _snack(language.resolveMessage(_errorText(context, error)));
+    } finally {
+      _exporting = false;
     }
   }
 
@@ -236,10 +258,10 @@ class _LeadsScreenState extends State<LeadsScreen> {
                 ),
               ),
             Expanded(
-              child: _loading
+              child: _loading && _rows.isEmpty
                   ? const LedgerNamedListShimmer(itemCount: 4)
                   : RefreshIndicator(
-                      onRefresh: _load,
+                      onRefresh: () => _load(showSpinner: false),
                       child: _rows.isEmpty
                           ? ListView(
                               physics: const AlwaysScrollableScrollPhysics(),
@@ -290,7 +312,9 @@ class _LeadsScreenState extends State<LeadsScreen> {
                                       leadId: row.id,
                                       bank: _bank,
                                     );
-                                    if (changed == true) await _load();
+                                    if (changed == true && mounted) {
+                                      await _load(showSpinner: false);
+                                    }
                                   },
                                 );
                               },
@@ -331,52 +355,56 @@ class _LeadStats extends StatelessWidget {
         '${summary.countOf(LeadStatus.won)}',
       ),
     ];
-    return GridView.count(
-      crossAxisCount: 4,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 8,
-      crossAxisSpacing: 8,
-      childAspectRatio: 0.9,
+    return Row(
       children: [
-        for (final item in items)
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: colors.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  item.$1,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: textStyles.captionSans.copyWith(
-                    color: colors.textSecondary,
-                    fontSize: 11,
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(width: 8),
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: colors.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    items[i].$1,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: textStyles.captionSans.copyWith(
+                      color: colors.textSecondary,
+                      fontSize: 11,
+                    ),
                   ),
-                ),
-                loading
-                    ? const LedgerShimmer(
-                        child: ShimmerBox(
-                          width: 28,
-                          height: 18,
-                          borderRadius: 4,
+                  const SizedBox(height: 4),
+                  loading
+                      ? const LedgerShimmer(
+                          child: ShimmerBox(
+                            width: 28,
+                            height: 18,
+                            borderRadius: 4,
+                          ),
+                        )
+                      : FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            items[i].$2,
+                            style: textStyles.bodySans.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      )
-                    : Text(
-                        item.$2,
-                        style: textStyles.bodySans.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-              ],
+                ],
+              ),
             ),
           ),
+        ],
       ],
     );
   }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 
+import '../../../core/lifecycle/foreground_ticker.dart';
 import '../../../core/localization/language_cubit.dart';
 import '../../../core/localization/locale_date_time_format.dart';
 import '../../../core/network/user_facing_error.dart';
@@ -24,7 +25,8 @@ class SmsLogSection extends StatefulWidget {
   State<SmsLogSection> createState() => _SmsLogSectionState();
 }
 
-class _SmsLogSectionState extends State<SmsLogSection> {
+class _SmsLogSectionState extends State<SmsLogSection>
+    with AutomaticKeepAliveClientMixin {
   static const _autoRefreshInterval = Duration(seconds: 30);
   static const _searchDebounceDelay = Duration(milliseconds: 400);
 
@@ -47,25 +49,37 @@ class _SmsLogSectionState extends State<SmsLogSection> {
   String _debouncedDigits = '';
 
   Timer? _searchDebounce;
-  Timer? _autoRefreshTimer;
+  ForegroundTicker? _autoRefresh;
   int _requestSeq = 0;
+  // Captured in build: a hidden tab (TickerMode off) must not poll.
+  bool _tickersEnabled = true;
+
+  // Keeps the loaded log (and scroll position) when the section scrolls out
+  // of a lazy list, instead of refetching it every time it comes back.
+  @override
+  bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
     _loadFirstPage(silent: false);
-    _autoRefreshTimer = Timer.periodic(_autoRefreshInterval, (_) {
-      // Автообновление только пока открыта одна страница, чтобы «Показать ещё»
-      // не сбрасывало прокрутку и не плодило цепочку запросов.
-      if (!mounted ||
-          _pagesLoaded > 1 ||
-          _loading ||
-          _refreshing ||
-          _loadingMore) {
-        return;
-      }
-      _loadFirstPage(silent: true);
-    });
+    // Pauses in background and refreshes at once on return to foreground.
+    _autoRefresh = ForegroundTicker(_autoRefreshInterval, _onAutoRefreshTick);
+  }
+
+  void _onAutoRefreshTick() {
+    // Автообновление только пока открыта одна страница, чтобы «Показать ещё»
+    // не сбрасывало прокрутку и не плодило цепочку запросов. Скрытая вкладка
+    // (TickerMode off) тоже не опрашивает сервер.
+    if (!mounted ||
+        !_tickersEnabled ||
+        _pagesLoaded > 1 ||
+        _loading ||
+        _refreshing ||
+        _loadingMore) {
+      return;
+    }
+    _loadFirstPage(silent: true);
   }
 
   @override
@@ -79,7 +93,7 @@ class _SmsLogSectionState extends State<SmsLogSection> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
-    _autoRefreshTimer?.cancel();
+    _autoRefresh?.dispose();
     _searchController.dispose();
     _testPhoneController.dispose();
     super.dispose();
@@ -89,6 +103,8 @@ class _SmsLogSectionState extends State<SmsLogSection> {
     final seq = ++_requestSeq;
     if (mounted) {
       setState(() {
+        // A first-page reload supersedes any "load more" in flight.
+        _loadingMore = false;
         if (silent) {
           _refreshing = true;
         } else {
@@ -119,9 +135,9 @@ class _SmsLogSectionState extends State<SmsLogSection> {
       setState(() {
         _loading = false;
         _refreshing = false;
-        if (!silent || _items.isEmpty) {
-          _error = userFacingError(e, fallback: ErrorKeys.loadFailed);
-        }
+        // Always surface the error: with rows on screen a compact banner
+        // shows them as stale (e.g. a filter change that failed).
+        _error = userFacingError(e, fallback: ErrorKeys.loadFailed);
       });
     }
   }
@@ -152,7 +168,6 @@ class _SmsLogSectionState extends State<SmsLogSection> {
       });
     } catch (e) {
       if (!mounted || seq != _requestSeq) return;
-      setState(() => _loadingMore = false);
       final locale = context.read<LanguageCubit>();
       final colors = context.colors;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -165,11 +180,13 @@ class _SmsLogSectionState extends State<SmsLogSection> {
           backgroundColor: colors.accentRed,
         ),
       );
+    } finally {
+      // Never leave the button spinning (stale request, error, superseded).
+      if (mounted && _loadingMore) setState(() => _loadingMore = false);
     }
   }
 
   void _onSearchChanged(String raw) {
-    setState(() {});
     _searchDebounce?.cancel();
     _searchDebounce = Timer(_searchDebounceDelay, () {
       if (!mounted) return;
@@ -186,8 +203,6 @@ class _SmsLogSectionState extends State<SmsLogSection> {
     if (_debouncedDigits.isNotEmpty) {
       setState(() => _debouncedDigits = '');
       _loadFirstPage(silent: false);
-    } else {
-      setState(() {});
     }
   }
 
@@ -205,11 +220,15 @@ class _SmsLogSectionState extends State<SmsLogSection> {
     final locale = context.read<LanguageCubit>();
     final colors = context.colors;
 
+    // Only a request the server processed adds a row to the log; a network
+    // error or "not configured" must not trigger a pointless reload.
+    var reloadLog = false;
     try {
       final result = await context.read<IntegrationsRepository>().testSms(
         normalized,
       );
       if (!mounted) return;
+      reloadLog = result.ok || result.reason != 'not_configured';
       if (result.ok) {
         _testPhoneController.clear();
         ScaffoldMessenger.of(context).showSnackBar(
@@ -241,7 +260,7 @@ class _SmsLogSectionState extends State<SmsLogSection> {
     } finally {
       if (mounted) {
         setState(() => _sendingTest = false);
-        _loadFirstPage(silent: _items.isNotEmpty);
+        if (reloadLog) _loadFirstPage(silent: _items.isNotEmpty);
       }
     }
   }
@@ -270,12 +289,12 @@ class _SmsLogSectionState extends State<SmsLogSection> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
+    _tickersEnabled = TickerMode.valuesOf(context).enabled;
     final colors = context.colors;
     final textStyles = context.textStyles;
     final locale = context.watch<LanguageCubit>();
     final filtered = _debouncedDigits.isNotEmpty || _failedOnly;
-    final testPhoneValid =
-        normalizeSmsTestPhone(_testPhoneController.text) != null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -365,57 +384,64 @@ class _SmsLogSectionState extends State<SmsLogSection> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _testPhoneController,
-                            keyboardType: TextInputType.phone,
-                            maxLength: 20,
-                            onChanged: (_) => setState(() {}),
-                            onSubmitted: (_) {
-                              if (testPhoneValid && !_sendingTest) {
-                                _sendTestSms();
-                              }
-                            },
-                            decoration: InputDecoration(
-                              counterText: '',
-                              isDense: true,
-                              labelText: locale.translate(
-                                'integrations_sms_test_label',
-                              ),
-                              hintText: '90 111 22 33',
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 10,
+                    // Rebuild only this row per keystroke, not every log row.
+                    ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _testPhoneController,
+                      builder: (context, value, _) {
+                        final testPhoneValid =
+                            normalizeSmsTestPhone(value.text) != null;
+                        return Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _testPhoneController,
+                                keyboardType: TextInputType.phone,
+                                maxLength: 20,
+                                onSubmitted: (_) {
+                                  if (testPhoneValid && !_sendingTest) {
+                                    _sendTestSms();
+                                  }
+                                },
+                                decoration: InputDecoration(
+                                  counterText: '',
+                                  isDense: true,
+                                  labelText: locale.translate(
+                                    'integrations_sms_test_label',
+                                  ),
+                                  hintText: '90 111 22 33',
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 10,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          onPressed: testPhoneValid && !_sendingTest
-                              ? _sendTestSms
-                              : null,
-                          icon: _sendingTest
-                              ? SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: colors.brand,
-                                  ),
-                                )
-                              : const Icon(TablerIcons.send, size: 16),
-                          label: Text(
-                            locale.translate('integrations_sms_test_send'),
-                          ),
-                        ),
-                      ],
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
+                              onPressed: testPhoneValid && !_sendingTest
+                                  ? _sendTestSms
+                                  : null,
+                              icon: _sendingTest
+                                  ? SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: colors.brand,
+                                      ),
+                                    )
+                                  : const Icon(TablerIcons.send, size: 16),
+                              label: Text(
+                                locale.translate('integrations_sms_test_send'),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -429,28 +455,31 @@ class _SmsLogSectionState extends State<SmsLogSection> {
                 ),
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _searchController,
-                keyboardType: TextInputType.phone,
-                maxLength: 20,
-                onChanged: _onSearchChanged,
-                decoration: InputDecoration(
-                  counterText: '',
-                  isDense: true,
-                  hintText: locale.translate('integrations_sms_log_search'),
-                  prefixIcon: const Icon(TablerIcons.search, size: 18),
-                  suffixIcon: _searchController.text.isNotEmpty
-                      ? IconButton(
-                          onPressed: _clearSearch,
-                          icon: const Icon(TablerIcons.x, size: 16),
-                        )
-                      : null,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 10,
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _searchController,
+                builder: (context, value, _) => TextField(
+                  controller: _searchController,
+                  keyboardType: TextInputType.phone,
+                  maxLength: 20,
+                  onChanged: _onSearchChanged,
+                  decoration: InputDecoration(
+                    counterText: '',
+                    isDense: true,
+                    hintText: locale.translate('integrations_sms_log_search'),
+                    prefixIcon: const Icon(TablerIcons.search, size: 18),
+                    suffixIcon: value.text.isNotEmpty
+                        ? IconButton(
+                            onPressed: _clearSearch,
+                            icon: const Icon(TablerIcons.x, size: 16),
+                          )
+                        : null,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 10,
+                    ),
                   ),
                 ),
               ),
@@ -530,6 +559,32 @@ class _SmsLogSectionState extends State<SmsLogSection> {
                   ),
                 )
               else ...[
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          TablerIcons.alert_circle,
+                          size: 16,
+                          color: colors.accentRed,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            locale.resolveMessage(_error!),
+                            style: textStyles.captionSans.copyWith(
+                              color: colors.accentRed,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => _loadFirstPage(silent: true),
+                          child: Text(locale.translate('common_retry')),
+                        ),
+                      ],
+                    ),
+                  ),
                 for (var i = 0; i < _items.length; i++) ...[
                   if (i > 0) const SizedBox(height: 8),
                   _SmsLogRowTile(

@@ -24,6 +24,7 @@ class _InboxScreenState extends State<InboxScreen> {
   List<AppNotification> _items = const [];
   var _loading = true;
   var _markingAll = false;
+  String? _openingId;
   String? _error;
 
   @override
@@ -34,11 +35,15 @@ class _InboxScreenState extends State<InboxScreen> {
 
   int get _unreadCount => _items.where((n) => !n.isRead).length;
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool showSpinner = true}) async {
+    if (showSpinner || _items.isEmpty) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    } else {
+      setState(() => _error = null);
+    }
     try {
       final items = await context.read<NotificationsRepository>().getInbox(
         limit: 100,
@@ -78,75 +83,84 @@ class _InboxScreenState extends State<InboxScreen> {
   }
 
   Future<void> _openItem(AppNotification item) async {
-    if (!item.isRead) {
-      try {
-        await context.read<NotificationsRepository>().markAsRead(item.id);
-        if (!mounted) return;
-        setState(() {
-          _items = [
-            for (final n in _items)
-              n.id == item.id ? n.copyWith(isRead: true) : n,
-          ];
-        });
-      } catch (e, st) {
-        // Opening the link matters more; the item simply stays unread.
-        AppErrorReporter.reportOptional(e, st, context: 'inbox_mark_read');
+    if (_openingId != null) return;
+    _openingId = item.id;
+    try {
+      if (!item.isRead) {
+        try {
+          await context.read<NotificationsRepository>().markAsRead(item.id);
+          if (!mounted) return;
+          setState(() {
+            _items = [
+              for (final n in _items)
+                n.id == item.id ? n.copyWith(isRead: true) : n,
+            ];
+          });
+        } catch (e, st) {
+          // Opening the link matters more; the item simply stays unread.
+          AppErrorReporter.reportOptional(e, st, context: 'inbox_mark_read');
+        }
       }
-    }
 
-    String destination = '/dashboard';
-    final link = item.link;
-    if (link != null && link.startsWith('/')) {
-      destination = link;
-    } else {
-      final id = item.id.toLowerCase();
-      final title = item.title.toLowerCase();
-      final desc = item.description.toLowerCase();
-
-      if (id.startsWith('anomaly_task') ||
-          title.contains('задач') ||
-          desc.contains('задач') ||
-          title.contains('task')) {
-        destination = '/tasks';
-      } else if (id.startsWith('anomaly_night') ||
-          id.startsWith('cash_') ||
-          title.contains('касс') ||
-          desc.contains('касс') ||
-          title.contains('aud-05')) {
-        destination = '/cash';
-      } else if (id.startsWith('audit_') ||
-          title.contains('аудит') ||
-          item.type == NotificationType.audit) {
-        destination = '/audit';
-      } else if (item.type == NotificationType.legalCalendar ||
-          title.contains('налог') ||
-          title.contains('закон')) {
-        destination = '/legal';
-      } else if (item.type == NotificationType.aiForecast ||
-          item.type == NotificationType.aiAdvice ||
-          title.contains('стратег')) {
-        destination = '/strategy';
-      } else if (title.contains('склад') || desc.contains('товар')) {
-        destination = '/warehouse';
-      } else if (title.contains('отчет') || desc.contains('выручк')) {
-        destination = '/reports';
-      } else if (title.contains('клиент') || title.contains('crm')) {
-        destination = '/crm';
-      } else if (title.contains('сотрудник') || title.contains('кадр')) {
-        destination = '/hr';
-      }
-    }
-
-    if (mounted) {
-      if (destination == '/tasks' ||
-          destination == '/cash' ||
-          destination == '/warehouse' ||
-          destination == '/dashboard' ||
-          destination == '/more') {
-        context.go(destination);
+      String destination = '/dashboard';
+      final link = item.link?.trim();
+      if (link != null &&
+          link.startsWith('/') &&
+          !link.startsWith('//') &&
+          !link.contains('://')) {
+        destination = link;
       } else {
-        context.push(destination);
+        final id = item.id.toLowerCase();
+        final title = item.title.toLowerCase();
+        final desc = item.description.toLowerCase();
+
+        if (id.startsWith('anomaly_task') ||
+            title.contains('задач') ||
+            desc.contains('задач') ||
+            title.contains('task')) {
+          destination = '/tasks';
+        } else if (id.startsWith('anomaly_night') ||
+            id.startsWith('cash_') ||
+            title.contains('касс') ||
+            desc.contains('касс') ||
+            title.contains('aud-05')) {
+          destination = '/cash';
+        } else if (id.startsWith('audit_') ||
+            title.contains('аудит') ||
+            item.type == NotificationType.audit) {
+          destination = '/audit';
+        } else if (item.type == NotificationType.legalCalendar ||
+            title.contains('налог') ||
+            title.contains('закон')) {
+          destination = '/legal';
+        } else if (item.type == NotificationType.aiForecast ||
+            item.type == NotificationType.aiAdvice ||
+            title.contains('стратег')) {
+          destination = '/strategy';
+        } else if (title.contains('склад') || desc.contains('товар')) {
+          destination = '/warehouse';
+        } else if (title.contains('отчет') || desc.contains('выручк')) {
+          destination = '/reports';
+        } else if (title.contains('клиент') || title.contains('crm')) {
+          destination = '/crm';
+        } else if (title.contains('сотрудник') || title.contains('кадр')) {
+          destination = '/hr';
+        }
       }
+
+      if (mounted) {
+        if (destination == '/tasks' ||
+            destination == '/cash' ||
+            destination == '/warehouse' ||
+            destination == '/dashboard' ||
+            destination == '/more') {
+          context.go(destination);
+        } else {
+          context.push(destination);
+        }
+      }
+    } finally {
+      _openingId = null;
     }
   }
 
@@ -193,10 +207,10 @@ class _InboxScreenState extends State<InboxScreen> {
           child: Container(height: 1, color: colors.border),
         ),
       ),
-      body: _loading
+      body: _loading && _items.isEmpty
           ? const InboxOverviewShimmer()
           : RefreshIndicator(
-              onRefresh: _load,
+              onRefresh: () => _load(showSpinner: false),
               child: _error != null
                   ? ListView(
                       physics: const AlwaysScrollableScrollPhysics(),

@@ -39,8 +39,13 @@ class _ModulesScreenState extends State<ModulesScreen> {
 
   Future<void> _load() async {
     try {
-      final catalog = await _repo.fetchModuleCatalog();
-      final modules = await _repo.fetchModules();
+      final repo = _repo;
+      final results = await Future.wait<Object>([
+        repo.fetchModuleCatalog(),
+        repo.fetchModules(),
+      ]);
+      final catalog = results[0] as ModuleCatalog;
+      final modules = results[1] as List<ClientModule>;
       if (!mounted) return;
       setState(() {
         _catalog = catalog;

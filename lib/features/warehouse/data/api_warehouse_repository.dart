@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/network/expiring_request_cache.dart';
 import '../../../core/network/user_facing_error.dart';
 import '../domain/warehouse_models.dart';
 import '../domain/warehouse_repository.dart';
@@ -8,6 +9,10 @@ import '../../../core/error/app_failure.dart';
 /// Конкретная реализация репозитория склада, работающая с бэкендом PAYK.
 class ApiWarehouseRepository implements WarehouseRepository {
   final ApiClient _apiClient = ApiClient();
+  final ExpiringRequestCache<List<ProductCategory>> _categoriesCache =
+      ExpiringRequestCache<List<ProductCategory>>(
+        ttl: const Duration(seconds: 60),
+      );
 
   int _requirePositiveId(String value, String fieldName) {
     final id = int.tryParse(value);
@@ -104,15 +109,17 @@ class ApiWarehouseRepository implements WarehouseRepository {
   @override
   Future<List<ProductCategory>> getCategories() async {
     try {
-      final response = await _apiClient.dio.get('/warehouse/categories');
-      final list = response.data as List<dynamic>? ?? const [];
-      return list.whereType<Map>().map((raw) {
-        final map = Map<String, dynamic>.from(raw);
-        return ProductCategory(
-          id: (map['id'] ?? '').toString(),
-          name: (map['name'] ?? '').toString(),
-        );
-      }).toList();
+      return await _categoriesCache.get(() async {
+        final response = await _apiClient.dio.get('/warehouse/categories');
+        final list = response.data as List<dynamic>? ?? const [];
+        return list.whereType<Map>().map((raw) {
+          final map = Map<String, dynamic>.from(raw);
+          return ProductCategory(
+            id: (map['id'] ?? '').toString(),
+            name: (map['name'] ?? '').toString(),
+          );
+        }).toList();
+      });
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.loadFailed),
@@ -127,6 +134,7 @@ class ApiWarehouseRepository implements WarehouseRepository {
         '/warehouse/categories',
         data: {'name': name},
       );
+      _categoriesCache.invalidate();
       final map = Map<String, dynamic>.from(response.data as Map);
       return ProductCategory(
         id: (map['id'] ?? '').toString(),
@@ -175,11 +183,11 @@ class ApiWarehouseRepository implements WarehouseRepository {
           qty: _toDouble(map['qty']),
           amount: _toDouble(map['amount']),
           note: map['note']?.toString(),
-          occurredAt: DateTime.parse(
-            map['occurred_at'] ??
-                map['occurredAt'] ??
-                DateTime.now().toIso8601String(),
-          ),
+          occurredAt:
+              DateTime.tryParse(
+                (map['occurred_at'] ?? map['occurredAt'] ?? '').toString(),
+              ) ??
+              DateTime.now(),
           cashOperationId: map['cash_operation_id']?.toString(),
         );
       }).toList();
@@ -238,7 +246,7 @@ class ApiWarehouseRepository implements WarehouseRepository {
       );
     } catch (e) {
       throw RepositoryFailure(
-        userFacingError(e, fallback: ErrorKeys.loadFailed),
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -334,16 +342,16 @@ class ApiWarehouseRepository implements WarehouseRepository {
         qty: _toDouble(map['qty']),
         amount: _toDouble(map['amount']),
         note: map['note']?.toString(),
-        occurredAt: DateTime.parse(
-          map['occurred_at'] ??
-              map['occurredAt'] ??
-              DateTime.now().toIso8601String(),
-        ),
+        occurredAt:
+            DateTime.tryParse(
+              (map['occurred_at'] ?? map['occurredAt'] ?? '').toString(),
+            ) ??
+            DateTime.now(),
         cashOperationId: map['cash_operation_id']?.toString(),
       );
     } catch (e) {
       throw RepositoryFailure(
-        userFacingError(e, fallback: ErrorKeys.loadFailed),
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -550,7 +558,8 @@ class ApiWarehouseRepository implements WarehouseRepository {
                 suggestedDiscount: asInt(
                   m['suggested_discount'] ?? m['suggestedDiscount'],
                 ),
-                discountedPrice: m['discounted_price'] != null
+                discountedPrice:
+                    (m['discounted_price'] ?? m['discountedPrice']) != null
                     ? _toDouble(m['discounted_price'] ?? m['discountedPrice'])
                     : null,
                 atRiskAmount: _toDouble(
@@ -605,20 +614,8 @@ class ApiWarehouseRepository implements WarehouseRepository {
       final response = await _apiClient.dio.post(
         '/warehouse/products/${_requirePositiveId(productId, 'id')}/barcode',
       );
-      final map = response.data as Map<String, dynamic>;
-      return WarehouseProduct(
-        id: (map['id'] ?? productId).toString(),
-        name: map['name'] ?? '',
-        sku: map['sku']?.toString(),
-        barcode: map['barcode']?.toString(),
-        unit: map['unit'] ?? 'шт',
-        price: _toDouble(map['price']),
-        costPrice: map['cost_price'] == null && map['costPrice'] == null
-            ? null
-            : _toDouble(map['cost_price'] ?? map['costPrice']),
-        stockQty: _toDouble(map['stock_qty'] ?? map['stockQty']),
-        externalId: map['external_id']?.toString(),
-      );
+      final map = Map<String, dynamic>.from(response.data as Map);
+      return _productFromMap(map);
     } catch (e) {
       throw RepositoryFailure(
         userFacingError(e, fallback: ErrorKeys.saveFailed),

@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../../core/network/user_facing_error.dart';
+import '../../../core/platform/temp_file_cleanup.dart';
 import '../../../core/observability/app_error_reporter.dart';
 import '../../../core/lifecycle/foreground_ticker.dart';
 import '../../../core/localization/language_cubit.dart';
@@ -130,18 +132,21 @@ class _OrderSheetState extends State<_OrderSheet> {
       final userId = auth is AuthAuthenticated ? auth.id : null;
       final isCashier =
           auth is AuthAuthenticated && auth.role == UserRole.cashier;
+      // Banks only feed the non-cash option; cash payment still works, so
+      // its failure is reported, not fatal — and it loads in parallel.
+      final banksFuture = widget.repo.getBanks().then<List<BankAccount>>(
+        (value) => value,
+        onError: (Object e, StackTrace st) {
+          AppErrorReporter.reportOptional(e, st, context: 'playroom_banks');
+          return const <BankAccount>[];
+        },
+      );
       final loaded = await Future.wait([
         widget.repo.getTariff(),
         widget.repo.getRegisters(),
         widget.repo.getOpenShifts(),
       ]);
-      List<BankAccount> banks = const [];
-      try {
-        banks = await widget.repo.getBanks();
-      } catch (e, st) {
-        // Banks only feed the non-cash option; cash payment still works.
-        AppErrorReporter.reportOptional(e, st, context: 'playroom_banks');
-      }
+      final banks = await banksFuture;
       if (!mounted) return;
       final registers = loaded[1] as List<PlayroomRegister>;
       final shifts = loaded[2] as List<PlayroomOpenShift>;
@@ -195,7 +200,12 @@ class _OrderSheetState extends State<_OrderSheet> {
     if (rate == null) return widget.language.translate('playroom_order_closed');
     if (!stepOk) return widget.language.translate('playroom_order_step');
     if (!fits) {
-      final left = cappedMinutes(start);
+      final tariff = _tariff;
+      final left = cappedMinutes(
+        start,
+        closeMinute: closeMinuteOf(tariff?.closeAt ?? '24:00'),
+        stepMinutes: tariff?.stepMinutes ?? 30,
+      );
       return widget.language.translate(
         'playroom_order_midnight',
         params: {'d': _span(left < 0 ? 0 : left)},
@@ -254,8 +264,12 @@ class _OrderSheetState extends State<_OrderSheet> {
             dayRate: tariff.dayRate,
             eveningRate: tariff.eveningRate,
           );
-    final stepOk = _minutes >= 30 && _minutes % 30 == 0;
-    final fits = start != null && start + _minutes <= 24 * 60;
+    // Step and closing time come from the tariff, not hard-coded 30 / 24:00.
+    final rawStep = tariff?.stepMinutes ?? 30;
+    final step = rawStep > 0 ? rawStep : 30;
+    final closeMinute = closeMinuteOf(tariff?.closeAt ?? '24:00');
+    final stepOk = _minutes >= step && _minutes % step == 0;
+    final fits = start != null && start + _minutes <= closeMinute;
     final amount = rate != null && stepOk
         ? playroomPrice(_people, rate, _minutes)
         : 0.0;
@@ -535,14 +549,16 @@ class _ExtendSheetState extends State<_ExtendSheet> {
 
   Future<void> _load() async {
     try {
+      final banksFuture = widget.repo.getBanks().then<List<BankAccount>>(
+        (value) => value,
+        onError: (Object e, StackTrace st) {
+          // Banks only feed the non-cash option; cash payment still works.
+          AppErrorReporter.reportOptional(e, st, context: 'playroom_banks');
+          return const <BankAccount>[];
+        },
+      );
       final tariff = await widget.repo.getTariff();
-      List<BankAccount> banks = const [];
-      try {
-        banks = await widget.repo.getBanks();
-      } catch (e, st) {
-        // Banks only feed the non-cash option; cash payment still works.
-        AppErrorReporter.reportOptional(e, st, context: 'playroom_banks');
-      }
+      final banks = await banksFuture;
       if (!mounted) return;
       setState(() {
         _tariff = tariff;
@@ -599,8 +615,11 @@ class _ExtendSheetState extends State<_ExtendSheet> {
             eveningRate: tariff.eveningRate,
           )
         : null;
-    final stepOk = _minutes >= 30 && _minutes % 30 == 0;
-    final fits = sameDay && from.minute + _minutes <= 24 * 60;
+    final rawStep = _tariff?.stepMinutes ?? 30;
+    final step = rawStep > 0 ? rawStep : 30;
+    final closeMinute = closeMinuteOf(_tariff?.closeAt ?? '24:00');
+    final stepOk = _minutes >= step && _minutes % step == 0;
+    final fits = sameDay && from.minute + _minutes <= closeMinute;
     final amount = rate != null && stepOk
         ? playroomPrice(order.people, rate, _minutes)
         : 0.0;
@@ -614,7 +633,11 @@ class _ExtendSheetState extends State<_ExtendSheet> {
     } else if (!stepOk) {
       problem = widget.language.translate('playroom_order_step');
     } else if (!fits) {
-      final left = cappedMinutes(from.minute);
+      final left = cappedMinutes(
+        from.minute,
+        closeMinute: closeMinute,
+        stepMinutes: step,
+      );
       problem = widget.language.translate(
         'playroom_order_midnight',
         params: {'d': _span(left < 0 ? 0 : left)},
@@ -756,14 +779,22 @@ class _TicketSheetState extends State<_TicketSheet> {
       final name = 'bilet-${ticketNo(widget.order.number)}-$format.pdf';
       final file = File('${dir.path}/$name');
       await file.writeAsBytes(bytes, flush: true);
+      scheduleTempFileDeletion(file);
+      if (!mounted) return;
       await SharePlus.instance.share(
-        ShareParams(files: [XFile(file.path, mimeType: 'application/pdf')]),
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'application/pdf')],
+          sharePositionOrigin: shareOriginFromContext(context),
+        ),
       );
-    } catch (_) {
+    } catch (e, st) {
+      AppErrorReporter.reportOptional(e, st, context: 'playroom_ticket_pdf');
       if (mounted) {
+        final reason = userFacingError(e, fallback: ErrorKeys.loadFailed);
         _snack(
           context,
-          widget.language.translate('playroom_toast_print_error'),
+          '${widget.language.translate('playroom_toast_print_error')}'
+          ' (${widget.language.resolveMessage(reason)})',
         );
       }
     } finally {

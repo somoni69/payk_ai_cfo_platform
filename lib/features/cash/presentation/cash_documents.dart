@@ -1691,6 +1691,13 @@ class _CashWriteoffsViewState extends State<CashWriteoffsView> {
   }
 
   Future<void> _openCreateWriteoff() async {
+    int? registerId;
+    try {
+      final cashState = context.read<CashBloc>().state;
+      if (cashState is CashLoaded && cashState.registers.isNotEmpty) {
+        registerId = int.tryParse(cashState.registers.first.id);
+      }
+    } catch (_) {}
     final done = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -1701,9 +1708,9 @@ class _CashWriteoffsViewState extends State<CashWriteoffsView> {
           top: Radius.circular(kLedgerModalTopRadius),
         ),
       ),
-      builder: (_) => const _WriteoffSheet(),
+      builder: (_) => _WriteoffSheet(registerId: registerId),
     );
-    if (done == true) _load();
+    if (done == true && mounted) _load();
   }
 
   @override
@@ -1995,7 +2002,9 @@ class _WriteoffLine {
 }
 
 class _WriteoffSheet extends StatefulWidget {
-  const _WriteoffSheet();
+  const _WriteoffSheet({this.registerId});
+
+  final int? registerId;
 
   @override
   State<_WriteoffSheet> createState() => _WriteoffSheetState();
@@ -2064,24 +2073,20 @@ class _WriteoffSheetState extends State<_WriteoffSheet> {
       _error = null;
     });
     try {
-      final shift = context.read<CashBloc>().state;
-      int? registerId;
-      if (shift is CashLoaded && shift.registers.isNotEmpty) {
-        registerId = int.tryParse(shift.registers.first.id);
+      final productLines = <PosSaleLine>[];
+      for (final line in _lines) {
+        final pid = int.tryParse(line.product.id);
+        if (pid == null) continue;
+        productLines.add(
+          PosSaleLine(productId: pid, qty: line.qty, price: line.product.price),
+        );
       }
       await context.read<PosDocumentsRepository>().createWriteoff(
-        registerId: registerId,
+        registerId: widget.registerId,
         reason: _reason,
         comment: _comment.text,
         pin: _pin.text.trim().isEmpty ? null : _pin.text.trim(),
-        lines: [
-          for (final line in _lines)
-            PosSaleLine(
-              productId: int.parse(line.product.id),
-              qty: line.qty,
-              price: line.product.price,
-            ),
-        ],
+        lines: productLines,
       );
       if (!mounted) return;
       Navigator.pop(context, true);

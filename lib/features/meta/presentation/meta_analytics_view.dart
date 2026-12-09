@@ -32,6 +32,7 @@ class _MetaAnalyticsViewState extends State<MetaAnalyticsView> {
   String _preset = 'thisMonth';
   String _channel = '';
   var _loading = true;
+  var _loadSeq = 0;
   String? _error;
   MetaAnalytics? _data;
 
@@ -71,6 +72,7 @@ class _MetaAnalyticsViewState extends State<MetaAnalyticsView> {
   }
 
   Future<void> _load() async {
+    final seq = ++_loadSeq;
     final range = _range();
     setState(() {
       _loading = true;
@@ -82,13 +84,13 @@ class _MetaAnalyticsViewState extends State<MetaAnalyticsView> {
         until: range.until,
         channel: _channel.isEmpty ? null : _channel,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _data = data;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       final text = e.toString();
       setState(() {
         _error = text.contains(ErrorKeys.forbidden)

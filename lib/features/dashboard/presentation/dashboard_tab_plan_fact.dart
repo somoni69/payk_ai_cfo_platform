@@ -223,6 +223,8 @@ class _PlanItemsEditor extends StatefulWidget {
 class _PlanItemsEditorState extends State<_PlanItemsEditor> {
   var _loading = true;
   List<PlanItem> _plans = const [];
+  final Set<int> _deletingIds = {};
+  int _loadSeq = 0;
 
   bool get _canDelete {
     final auth = context.read<AuthBloc>().state;
@@ -234,50 +236,64 @@ class _PlanItemsEditorState extends State<_PlanItemsEditor> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _load();
+      if (mounted && _canDelete) _load();
     });
   }
 
   @override
   void didUpdateWidget(covariant _PlanItemsEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.period != widget.period) _load();
+    if (oldWidget.period != widget.period && _canDelete) _load();
   }
 
   Future<void> _load() async {
+    if (!_canDelete) return;
+    final seq = ++_loadSeq;
     setState(() => _loading = true);
     try {
       final plans = await context.read<FinanceRepository>().getPlans(
         period: widget.period,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _plans = plans;
         _loading = false;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() => _loading = false);
     }
   }
 
   Future<void> _delete(PlanItem plan) async {
+    if (_deletingIds.contains(plan.id)) return;
+    setState(() => _deletingIds.add(plan.id));
     try {
       await context.read<FinanceRepository>().deletePlan(plan.id);
       if (!mounted) return;
       context.read<DashboardBloc>().add(
-        const LoadDashboardSection(DashboardSection.planFact),
+        const LoadDashboardSection(
+          DashboardSection.planFact,
+          forceRefresh: true,
+        ),
       );
       await _load();
     } catch (e) {
       if (!mounted) return;
+      final lang = context.read<LanguageCubit>();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            context.read<LanguageCubit>().translateMessage(e.toString()),
+            lang.resolveMessage(
+              userFacingError(e, fallback: ErrorKeys.saveFailed),
+            ),
           ),
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() => _deletingIds.remove(plan.id));
+      }
     }
   }
 
@@ -325,7 +341,9 @@ class _PlanItemsEditorState extends State<_PlanItemsEditor> {
                   ),
                   IconButton(
                     tooltip: language.translate('dashboard_plan_delete'),
-                    onPressed: () => _delete(plan),
+                    onPressed: _deletingIds.contains(plan.id)
+                        ? null
+                        : () => _delete(plan),
                     icon: Icon(
                       TablerIcons.trash,
                       size: 18,
@@ -344,82 +362,75 @@ class _PlanItemsEditorState extends State<_PlanItemsEditor> {
 Future<void> _showCreatePlanSheet(BuildContext context, String period) async {
   final textStyles = context.textStyles;
   final language = context.read<LanguageCubit>();
+  final dashboardBloc = context.read<DashboardBloc>();
   final categoryCtrl = TextEditingController();
   final amountCtrl = TextEditingController();
   String type = 'expense';
 
-  try {
-    await LedgerBottomSheet.show(
-      context: context,
-      title: language.translate('dashboard_plan_add'),
-      builder: (context, setSheetState) {
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              controller: categoryCtrl,
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('dashboard_plan_category'),
-              ),
+  await LedgerBottomSheet.show(
+    context: context,
+    title: language.translate('dashboard_plan_add'),
+    disposables: [categoryCtrl, amountCtrl],
+    builder: (sheetContext, setSheetState) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: categoryCtrl,
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('dashboard_plan_category'),
             ),
-            const SizedBox(height: 12),
-            ExpansibleWidget<String>.selection(
-              cardPadding: EdgeInsets.zero,
-              tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-              title: Text(
-                type == 'income'
-                    ? language.translate('cash_income')
-                    : language.translate('cash_expense'),
-                style: textStyles.bodySans.copyWith(
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              items: const ['income', 'expense'],
-              selectedValue: type,
-              itemLabelBuilder: (v) => v == 'income'
+          ),
+          const SizedBox(height: 12),
+          ExpansibleWidget<String>.selection(
+            cardPadding: EdgeInsets.zero,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+            title: Text(
+              type == 'income'
                   ? language.translate('cash_income')
                   : language.translate('cash_expense'),
-              onSelected: (v) => setSheetState(() => type = v),
+              style: textStyles.bodySans.copyWith(fontWeight: FontWeight.w500),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: amountCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              style: textStyles.bodySans,
-              decoration: InputDecoration(
-                labelText: language.translate('dashboard_plan_amount'),
-              ),
+            items: const ['income', 'expense'],
+            selectedValue: type,
+            itemLabelBuilder: (v) => v == 'income'
+                ? language.translate('cash_income')
+                : language.translate('cash_expense'),
+            onSelected: (v) => setSheetState(() => type = v),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: amountCtrl,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: textStyles.bodySans,
+            decoration: InputDecoration(
+              labelText: language.translate('dashboard_plan_amount'),
             ),
-          ],
-        );
-      },
-      footerBuilder: (context, setSheetState) {
-        return ElevatedButton(
-          onPressed: () {
-            final category = categoryCtrl.text.trim();
-            final amount =
-                parseLocalizedNumber(context, amountCtrl.text.trim()) ?? 0;
-            if (category.isEmpty || amount <= 0) return;
-            context.read<DashboardBloc>().add(
-              CreatePlanRequested(
-                period: period.isEmpty ? _defaultPlanPeriod() : period,
-                category: category,
-                type: type,
-                plannedAmount: amount,
-              ),
-            );
-            Navigator.pop(context);
-          },
-          child: Text(language.translate('common_create')),
-        );
-      },
-    );
-  } finally {
-    categoryCtrl.dispose();
-    amountCtrl.dispose();
-  }
+          ),
+        ],
+      );
+    },
+    footerBuilder: (sheetContext, setSheetState) {
+      return ElevatedButton(
+        onPressed: () {
+          final category = categoryCtrl.text.trim();
+          final amount =
+              parseLocalizedNumber(sheetContext, amountCtrl.text.trim()) ?? 0;
+          if (category.isEmpty || amount <= 0) return;
+          dashboardBloc.add(
+            CreatePlanRequested(
+              period: period.isEmpty ? _defaultPlanPeriod() : period,
+              category: category,
+              type: type,
+              plannedAmount: amount,
+            ),
+          );
+          Navigator.pop(sheetContext);
+        },
+        child: Text(language.translate('common_create')),
+      );
+    },
+  );
 }

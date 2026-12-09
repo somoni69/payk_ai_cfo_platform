@@ -29,6 +29,9 @@ String crmExpectedCloseValue(DateTime day) =>
 /// CRM API: `/crm/*` (OpenAPI + web Payk-Ecosystem parity).
 class ApiCrmRepository implements CrmRepository {
   final ApiClient _apiClient = ApiClient();
+  // Insertion-ordered so the oldest search/page can be evicted: every typed
+  // query creates a key, and an unbounded map grows for the whole session.
+  static const _maxClientCaches = 20;
   final _clientsByKey = <String, ExpiringRequestCache<ClientsPage>>{};
   final _dealsCache = ExpiringRequestCache<List<CrmDeal>>();
   final _statsCache = ExpiringRequestCache<CrmStatsData>();
@@ -45,6 +48,12 @@ class ApiCrmRepository implements CrmRepository {
       throw ArgumentError.value(value, fieldName, ErrorKeys.invalidId);
     }
     return id;
+  }
+
+  int _toInt(dynamic val) {
+    if (val is int) return val;
+    if (val is num) return val.toInt();
+    return int.tryParse(val?.toString() ?? '') ?? 0;
   }
 
   double _toDouble(dynamic val) {
@@ -118,10 +127,13 @@ class ApiCrmRepository implements CrmRepository {
   }) {
     final key =
         '${filters.query ?? ''}|${filters.level ?? ''}|${filters.page}|${filters.size}';
-    final cache = _clientsByKey.putIfAbsent(
-      key,
-      ExpiringRequestCache<ClientsPage>.new,
-    );
+    // Re-insert on access so the map order is least-recently-used first.
+    final cache =
+        _clientsByKey.remove(key) ?? ExpiringRequestCache<ClientsPage>();
+    _clientsByKey[key] = cache;
+    while (_clientsByKey.length > _maxClientCaches) {
+      _clientsByKey.remove(_clientsByKey.keys.first);
+    }
     return cache.get(() => _fetchClients(filters), forceRefresh: forceRefresh);
   }
 
@@ -222,13 +234,13 @@ class ApiCrmRepository implements CrmRepository {
       final response = await _apiClient.dio.get('/crm/stats');
       final map = response.data as Map<String, dynamic>;
       return CrmStatsData(
-        clientsTotal: map['clients_total'] ?? 0,
-        activeClients: map['active_clients'] ?? 0,
+        clientsTotal: _toInt(map['clients_total']),
+        activeClients: _toInt(map['active_clients']),
         ltvTotal: _toDouble(map['ltv_total']),
         cacTotal: _toDouble(map['cac_total']),
         roi: map['roi'] != null ? _toDouble(map['roi']) : null,
-        churnCount: map['churn_count'] ?? 0,
-        reactivationCount: map['reactivation_count'] ?? 0,
+        churnCount: _toInt(map['churn_count']),
+        reactivationCount: _toInt(map['reactivation_count']),
       );
     } catch (e) {
       throw RepositoryFailure(

@@ -1,3 +1,4 @@
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/user_facing_error.dart';
 import '../domain/hr_models.dart';
@@ -19,26 +20,71 @@ class HrBloc extends Bloc<HrEvent, HrState> {
   HrBloc(this._repository) : super(HrLoading()) {
     on<LoadHrData>(_onLoadHrData);
     on<LoadHrSection>(_onLoadHrSection);
-    on<CreateEmployeeRequested>(_onCreateEmployeeRequested);
-    on<UpdateEmployeeRequested>(_onUpdateEmployeeRequested);
-    on<DeleteEmployeeRequested>(_onDeleteEmployeeRequested);
-    on<BlockEmployeeRequested>(_onBlockEmployeeRequested);
-    on<UnblockEmployeeRequested>(_onUnblockEmployeeRequested);
-    on<ArchiveEmployeeRequested>(_onArchiveEmployeeRequested);
-    on<RestoreEmployeeRequested>(_onRestoreEmployeeRequested);
-    on<SyncIikoEmployeesRequested>(_onSyncIikoEmployeesRequested);
-    on<CreateKpiRequested>(_onCreateKpiRequested);
-    on<UpdateKpiRequested>(_onUpdateKpiRequested);
-    on<DeleteKpiRequested>(_onDeleteKpiRequested);
-    on<RecalcSalaryRequested>(_onRecalcSalaryRequested);
-    on<CreateAttendanceRequested>(_onCreateAttendance);
-    on<DeleteAttendanceRequested>(_onDeleteAttendance);
-    on<CreateCandidateRequested>(_onCreateCandidate);
-    on<UpdateCandidateStageRequested>(_onUpdateCandidateStage);
-    on<DeleteCandidateRequested>(_onDeleteCandidate);
-    on<CreateEvaluationRequested>(_onCreateEvaluation);
-    on<CreateContractRequested>(_onCreateContract);
-    on<DeleteContractRequested>(_onDeleteContract);
+    on<LoadArchivedEmployees>(
+      _onLoadArchivedEmployees,
+      transformer: restartable(),
+    );
+    // Mutations are queued per event type so a double tap cannot race and an
+    // older response can never overwrite a newer one.
+    on<CreateEmployeeRequested>(
+      _onCreateEmployeeRequested,
+      transformer: sequential(),
+    );
+    on<UpdateEmployeeRequested>(
+      _onUpdateEmployeeRequested,
+      transformer: sequential(),
+    );
+    on<DeleteEmployeeRequested>(
+      _onDeleteEmployeeRequested,
+      transformer: sequential(),
+    );
+    on<BlockEmployeeRequested>(
+      _onBlockEmployeeRequested,
+      transformer: sequential(),
+    );
+    on<UnblockEmployeeRequested>(
+      _onUnblockEmployeeRequested,
+      transformer: sequential(),
+    );
+    on<ArchiveEmployeeRequested>(
+      _onArchiveEmployeeRequested,
+      transformer: sequential(),
+    );
+    on<RestoreEmployeeRequested>(
+      _onRestoreEmployeeRequested,
+      transformer: sequential(),
+    );
+    on<SyncIikoEmployeesRequested>(
+      _onSyncIikoEmployeesRequested,
+      transformer: sequential(),
+    );
+    on<CreateKpiRequested>(_onCreateKpiRequested, transformer: sequential());
+    on<UpdateKpiRequested>(_onUpdateKpiRequested, transformer: sequential());
+    on<DeleteKpiRequested>(_onDeleteKpiRequested, transformer: sequential());
+    on<RecalcSalaryRequested>(
+      _onRecalcSalaryRequested,
+      transformer: sequential(),
+    );
+    on<CreateAttendanceRequested>(
+      _onCreateAttendance,
+      transformer: sequential(),
+    );
+    on<DeleteAttendanceRequested>(
+      _onDeleteAttendance,
+      transformer: sequential(),
+    );
+    on<CreateCandidateRequested>(_onCreateCandidate, transformer: sequential());
+    on<UpdateCandidateStageRequested>(
+      _onUpdateCandidateStage,
+      transformer: sequential(),
+    );
+    on<DeleteCandidateRequested>(_onDeleteCandidate, transformer: sequential());
+    on<CreateEvaluationRequested>(
+      _onCreateEvaluation,
+      transformer: sequential(),
+    );
+    on<CreateContractRequested>(_onCreateContract, transformer: sequential());
+    on<DeleteContractRequested>(_onDeleteContract, transformer: sequential());
   }
 
   Future<void> _onLoadHrData(LoadHrData event, Emitter<HrState> emit) async {
@@ -59,7 +105,9 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       emit(HrLoading());
     }
 
-    var request = _loadRequests[event.period];
+    // A forced refresh must hit the network: never piggy-back on an older
+    // (possibly cached) in-flight request for the same period.
+    var request = event.forceRefresh ? null : _loadRequests[event.period];
     if (request == null) {
       request = Future.wait<Object>([
         _repository.getEmployees(forceRefresh: event.forceRefresh),
@@ -110,24 +158,23 @@ class HrBloc extends Bloc<HrEvent, HrState> {
           contractsLoaded: canKeepCurrent ? previous!.contractsLoaded : false,
           movement: canKeepCurrent ? previous!.movement : null,
           movementLoaded: canKeepCurrent ? previous!.movementLoaded : false,
+          archivedEmployees: canKeepCurrent
+              ? previous!.archivedEmployees
+              : const [],
+          archivedLoaded: canKeepCurrent ? previous!.archivedLoaded : false,
         ),
       );
     } catch (error) {
       if (generation != _loadGeneration) return;
+      final message = userFacingError(error, fallback: ErrorKeys.loadFailed);
       if (canKeepCurrent) {
         emit(
-          previous!.copyWith(
-            isRefreshing: false,
-            errorMessage:
-                'Не удалось обновить данные HR. Проверьте соединение.',
-          ),
+          _latest(
+            previous!,
+          ).copyWith(isRefreshing: false, errorMessage: message),
         );
       } else {
-        emit(
-          const HrError(
-            'Не удалось загрузить данные HR. Проверьте соединение.',
-          ),
-        );
+        emit(HrError(message));
       }
     } finally {
       if (identical(_loadRequests[event.period], request)) {
@@ -155,7 +202,7 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       return;
     }
 
-    emit(current.copyWith(sectionLoading: true, clearError: true));
+    emit(_latest(current).copyWith(sectionLoading: true, clearError: true));
 
     try {
       switch (event.section) {
@@ -270,6 +317,45 @@ class HrBloc extends Bloc<HrEvent, HrState> {
     }
   }
 
+  /// The freshest loaded state, falling back to [snapshot] when the state was
+  /// replaced (e.g. by a period switch) while a request was in flight.
+  HrLoaded _latest(HrLoaded snapshot) {
+    final current = state;
+    return current is HrLoaded ? current : snapshot;
+  }
+
+  Future<void> _onLoadArchivedEmployees(
+    LoadArchivedEmployees event,
+    Emitter<HrState> emit,
+  ) async {
+    final current = state;
+    if (current is! HrLoaded) return;
+    if (current.archivedLoaded && !event.forceRefresh) return;
+    emit(current.copyWith(archivedLoading: true, clearError: true));
+    try {
+      final rows = await _repository.getEmployees(
+        archived: true,
+        forceRefresh: event.forceRefresh,
+      );
+      if (emit.isDone || state is! HrLoaded) return;
+      emit(
+        (state as HrLoaded).copyWith(
+          archivedEmployees: rows,
+          archivedLoaded: true,
+          archivedLoading: false,
+        ),
+      );
+    } catch (e) {
+      if (emit.isDone || state is! HrLoaded) return;
+      emit(
+        (state as HrLoaded).copyWith(
+          archivedLoading: false,
+          errorMessage: userFacingError(e, fallback: ErrorKeys.loadFailed),
+        ),
+      );
+    }
+  }
+
   Future<void> _onCreateEmployeeRequested(
     CreateEmployeeRequested event,
     Emitter<HrState> emit,
@@ -282,13 +368,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       _cachedEmployees = List<Employee>.from(_cachedEmployees)..add(created);
 
       emit(
-        currentState.copyWith(
+        _latest(currentState).copyWith(
           employees: _cachedEmployees,
           successMessage: 'hr_toast_employee_created',
         ),
       );
     } catch (e) {
-      emit(currentState.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(currentState).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -304,13 +394,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
           .map((e) => e.id == updated.id ? updated : e)
           .toList();
       emit(
-        currentState.copyWith(
+        _latest(currentState).copyWith(
           employees: _cachedEmployees,
           successMessage: 'hr_toast_employee_updated',
         ),
       );
     } catch (e) {
-      emit(currentState.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(currentState).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -326,13 +420,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
           .where((e) => e.id != event.employeeId)
           .toList();
       emit(
-        currentState.copyWith(
+        _latest(currentState).copyWith(
           employees: _cachedEmployees,
           successMessage: 'hr_toast_employee_deleted',
         ),
       );
     } catch (e) {
-      emit(currentState.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(currentState).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -367,13 +465,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       _cachedSalaries = updatedSalaries;
 
       emit(
-        currentState.copyWith(
+        _latest(currentState).copyWith(
           salaryRecords: _cachedSalaries,
           successMessage: 'hr_toast_salary_recalc',
         ),
       );
     } catch (e) {
-      emit(currentState.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(currentState).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -391,7 +493,7 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       if (state is! HrLoaded) return;
       final current = state as HrLoaded;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           attendance: [row, ...current.attendance],
           attendanceLoaded: true,
           successMessage: 'hr_toast_attendance_created',
@@ -399,7 +501,11 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       );
     } catch (e) {
       if (state is HrLoaded) {
-        emit((state as HrLoaded).copyWith(errorMessage: e.toString()));
+        emit(
+          (state as HrLoaded).copyWith(
+            errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          ),
+        );
       }
     }
   }
@@ -414,7 +520,7 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       if (state is! HrLoaded) return;
       final current = state as HrLoaded;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           attendance: current.attendance
               .where((a) => a.id != event.id)
               .toList(),
@@ -423,7 +529,11 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       );
     } catch (e) {
       if (state is HrLoaded) {
-        emit((state as HrLoaded).copyWith(errorMessage: e.toString()));
+        emit(
+          (state as HrLoaded).copyWith(
+            errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          ),
+        );
       }
     }
   }
@@ -443,7 +553,7 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       if (state is! HrLoaded) return;
       final current = state as HrLoaded;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           candidates: [row, ...current.candidates],
           candidatesLoaded: true,
           successMessage: 'hr_toast_candidate_created',
@@ -451,7 +561,11 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       );
     } catch (e) {
       if (state is HrLoaded) {
-        emit((state as HrLoaded).copyWith(errorMessage: e.toString()));
+        emit(
+          (state as HrLoaded).copyWith(
+            errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          ),
+        );
       }
     }
   }
@@ -466,7 +580,7 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       if (state is! HrLoaded) return;
       final current = state as HrLoaded;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           candidates: current.candidates
               .map((c) => c.id == event.id ? row : c)
               .toList(),
@@ -475,7 +589,11 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       );
     } catch (e) {
       if (state is HrLoaded) {
-        emit((state as HrLoaded).copyWith(errorMessage: e.toString()));
+        emit(
+          (state as HrLoaded).copyWith(
+            errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          ),
+        );
       }
     }
   }
@@ -490,7 +608,7 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       if (state is! HrLoaded) return;
       final current = state as HrLoaded;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           candidates: current.candidates
               .where((c) => c.id != event.id)
               .toList(),
@@ -499,7 +617,11 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       );
     } catch (e) {
       if (state is HrLoaded) {
-        emit((state as HrLoaded).copyWith(errorMessage: e.toString()));
+        emit(
+          (state as HrLoaded).copyWith(
+            errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          ),
+        );
       }
     }
   }
@@ -520,7 +642,7 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       if (state is! HrLoaded) return;
       final current = state as HrLoaded;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           evaluations: [row, ...current.evaluations],
           evaluationsLoaded: true,
           successMessage: 'hr_toast_evaluation_created',
@@ -528,7 +650,11 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       );
     } catch (e) {
       if (state is HrLoaded) {
-        emit((state as HrLoaded).copyWith(errorMessage: e.toString()));
+        emit(
+          (state as HrLoaded).copyWith(
+            errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          ),
+        );
       }
     }
   }
@@ -548,7 +674,7 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       if (state is! HrLoaded) return;
       final current = state as HrLoaded;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           contracts: [row, ...current.contracts],
           contractsLoaded: true,
           successMessage: 'hr_toast_contract_created',
@@ -556,7 +682,11 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       );
     } catch (e) {
       if (state is HrLoaded) {
-        emit((state as HrLoaded).copyWith(errorMessage: e.toString()));
+        emit(
+          (state as HrLoaded).copyWith(
+            errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          ),
+        );
       }
     }
   }
@@ -571,14 +701,18 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       if (state is! HrLoaded) return;
       final current = state as HrLoaded;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           contracts: current.contracts.where((c) => c.id != event.id).toList(),
           successMessage: 'hr_toast_contract_deleted',
         ),
       );
     } catch (e) {
       if (state is HrLoaded) {
-        emit((state as HrLoaded).copyWith(errorMessage: e.toString()));
+        emit(
+          (state as HrLoaded).copyWith(
+            errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+          ),
+        );
       }
     }
   }
@@ -599,13 +733,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       );
       _cachedKpiRecords = [created, ..._cachedKpiRecords];
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           kpiRecords: _cachedKpiRecords,
           successMessage: 'hr_toast_kpi_created',
         ),
       );
     } catch (e) {
-      emit(current.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(current).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -626,13 +764,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
           .map((k) => k.id == event.kpiId ? updated : k)
           .toList();
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           kpiRecords: _cachedKpiRecords,
           successMessage: 'hr_toast_kpi_updated',
         ),
       );
     } catch (e) {
-      emit(current.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(current).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -648,13 +790,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
           .where((k) => k.id != event.kpiId)
           .toList();
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           kpiRecords: _cachedKpiRecords,
           successMessage: 'hr_toast_kpi_deleted',
         ),
       );
     } catch (e) {
-      emit(current.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(current).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -673,13 +819,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
           )
           .toList();
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           employees: _cachedEmployees,
           successMessage: 'hr_toast_employee_blocked',
         ),
       );
     } catch (e) {
-      emit(current.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(current).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -697,13 +847,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
           )
           .toList();
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           employees: _cachedEmployees,
           successMessage: 'hr_toast_employee_unblocked',
         ),
       );
     } catch (e) {
-      emit(current.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(current).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -720,14 +874,26 @@ class HrBloc extends Bloc<HrEvent, HrState> {
             (e) => e.id == event.employeeId ? e.copyWith(isArchived: true) : e,
           )
           .toList();
+      final latest = _latest(current);
+      final archivedNow = _cachedEmployees.where(
+        (e) => e.id == event.employeeId,
+      );
       emit(
-        current.copyWith(
+        latest.copyWith(
           employees: _cachedEmployees,
+          archivedEmployees: [
+            ...archivedNow,
+            ...latest.archivedEmployees.where((e) => e.id != event.employeeId),
+          ],
           successMessage: 'hr_toast_employee_archived',
         ),
       );
     } catch (e) {
-      emit(current.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(current).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -739,19 +905,35 @@ class HrBloc extends Bloc<HrEvent, HrState> {
     final current = state as HrLoaded;
     try {
       await _repository.restoreEmployee(event.employeeId);
-      _cachedEmployees = _cachedEmployees
-          .map(
-            (e) => e.id == event.employeeId ? e.copyWith(isArchived: false) : e,
-          )
-          .toList();
+      final latest = _latest(current);
+      final restored = latest.archivedEmployees
+          .where((e) => e.id == event.employeeId)
+          .map((e) => e.copyWith(isArchived: false));
+      final known = _cachedEmployees.any((e) => e.id == event.employeeId);
+      _cachedEmployees = known
+          ? _cachedEmployees
+                .map(
+                  (e) => e.id == event.employeeId
+                      ? e.copyWith(isArchived: false)
+                      : e,
+                )
+                .toList()
+          : [..._cachedEmployees, ...restored];
       emit(
-        current.copyWith(
+        latest.copyWith(
           employees: _cachedEmployees,
+          archivedEmployees: latest.archivedEmployees
+              .where((e) => e.id != event.employeeId)
+              .toList(),
           successMessage: 'hr_toast_employee_restored',
         ),
       );
     } catch (e) {
-      emit(current.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(current).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 
@@ -766,13 +948,17 @@ class HrBloc extends Bloc<HrEvent, HrState> {
       final fresh = await _repository.getEmployees(forceRefresh: true);
       _cachedEmployees = fresh;
       emit(
-        current.copyWith(
+        _latest(current).copyWith(
           employees: _cachedEmployees,
           successMessage: 'hr_toast_iiko_synced',
         ),
       );
     } catch (e) {
-      emit(current.copyWith(errorMessage: e.toString()));
+      emit(
+        _latest(current).copyWith(
+          errorMessage: userFacingError(e, fallback: ErrorKeys.saveFailed),
+        ),
+      );
     }
   }
 }

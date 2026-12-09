@@ -84,10 +84,15 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
   Future<void> _load() async {
     final repo = context.read<MetaRepository>();
     try {
-      final stages = await repo.getStages();
-      final staff = await repo.getStaff();
-      final threads = await repo.getThreads();
+      final results = await Future.wait<Object>([
+        repo.getStages(),
+        repo.getStaff().catchError((Object _) => const <MetaStaff>[]),
+        repo.getThreads(),
+      ]);
       if (!mounted) return;
+      final stages = results[0] as List<MetaStage>;
+      final staff = results[1] as List<MetaStaff>;
+      final threads = results[2] as List<MetaThread>;
       setState(() {
         _stages = stages;
         _staff = staff;
@@ -106,43 +111,45 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
   }
 
   Future<void> _move(MetaThread thread, int stageId) async {
+    final language = context.read<LanguageCubit>();
     try {
-      await context.read<MetaRepository>().setThreadStage(thread.id, stageId);
+      final updated = await context.read<MetaRepository>().setThreadStage(
+        thread.id,
+        stageId,
+      );
       if (!mounted) return;
-      await _load();
+      setState(() {
+        _threads = [for (final t in _threads) t.id == updated.id ? updated : t];
+      });
       await widget.onMoved();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(userFacingError(e))));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(language.resolveMessage(userFacingError(e)))),
+      );
     }
   }
 
-  String _assigneeName(int? id, LanguageCubit language) {
-    if (id == null) return language.translate('meta_funnel_none');
-    for (final person in _staff) {
-      if (person.id == id) return person.fullName;
-    }
-    return language.translate('meta_funnel_none');
-  }
+  Map<int, int> _stageIndexById() => {
+    for (var i = 0; i < _stages.length; i++) _stages[i].id: i,
+  };
 
-  int _stageIndex(MetaThread thread) {
+  int _stageIndex(MetaThread thread, Map<int, int> indexById) {
     final id = thread.stageId;
-    final index = _stages.indexWhere((stage) => stage.id == id);
-    return index < 0 ? 0 : index;
+    if (id == null) return 0;
+    return indexById[id] ?? 0;
   }
 
-  List<MetaThread> _visible(String unnamed) {
+  List<MetaThread> _visible(String unnamed, Map<int, int> indexById) {
     final query = _query.trim().toLowerCase();
     final selected = _stageId;
+    final selectedIndex = selected == null ? null : indexById[selected];
     return [
       for (final thread in _threads)
         if (_channel.isEmpty || thread.channel == _channel)
           if (query.isNotEmpty ||
-              selected == null ||
-              _stageIndex(thread) ==
-                  _stages.indexWhere((stage) => stage.id == selected))
+              selectedIndex == null ||
+              _stageIndex(thread, indexById) == selectedIndex)
             if (query.isEmpty ||
                 thread.titleOr(unnamed).toLowerCase().contains(query) ||
                 (thread.lastText ?? '').toLowerCase().contains(query) ||
@@ -151,14 +158,15 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
     ];
   }
 
-  int _count(MetaStage stage) {
-    final index = _stages.indexWhere((item) => item.id == stage.id);
-    var count = 0;
+  List<int> _countsByStageIndex(Map<int, int> indexById) {
+    final counts = List<int>.filled(_stages.length, 0);
+    if (counts.isEmpty) return counts;
     for (final thread in _threads) {
       if (_channel.isNotEmpty && thread.channel != _channel) continue;
-      if (_stageIndex(thread) == index) count++;
+      final idx = _stageIndex(thread, indexById);
+      if (idx >= 0 && idx < counts.length) counts[idx]++;
     }
-    return count;
+    return counts;
   }
 
   @override
@@ -192,7 +200,10 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
     }
 
     final unnamed = language.translate('meta_unnamed');
-    final cards = _visible(unnamed);
+    final indexById = _stageIndexById();
+    final stageCounts = _countsByStageIndex(indexById);
+    final staffById = {for (final p in _staff) p.id: p.fullName};
+    final cards = _visible(unnamed, indexById);
 
     return Column(
       children: [
@@ -249,7 +260,7 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
               final selected = stage.id == _stageId && _query.trim().isEmpty;
               final color = metaStageColor(stage.color, colors.brand);
               return _ChoiceChip(
-                label: '${stage.name} ${_count(stage)}',
+                label: '${stage.name} ${stageCounts[index]}',
                 selected: selected,
                 dot: color,
                 onTap: () {
@@ -291,14 +302,18 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (context, index) {
                       final thread = cards[index];
-                      final stageIndex = _stageIndex(thread);
+                      final stageIndex = _stageIndex(thread, indexById);
                       final stage = _stages.isEmpty
                           ? null
                           : _stages[stageIndex];
+                      final assignee = thread.assigneeId != null
+                          ? (staffById[thread.assigneeId] ??
+                                language.translate('meta_funnel_none'))
+                          : language.translate('meta_funnel_none');
                       return _FunnelCard(
                         thread: thread,
                         title: thread.titleOr(unnamed),
-                        assignee: _assigneeName(thread.assigneeId, language),
+                        assignee: assignee,
                         stage: stage,
                         channelLabel: language.translate(
                           'meta_channel_${thread.channel}',
@@ -333,8 +348,10 @@ class _MetaFunnelViewState extends State<MetaFunnelView> {
   VoidCallback? _call(String? phone) {
     final href = phoneHref(phone);
     if (href == null) return null;
+    final uri = Uri.tryParse(href);
+    if (uri == null) return null;
     return () {
-      launchUrl(Uri.parse(href));
+      launchUrl(uri);
     };
   }
 }
@@ -630,6 +647,7 @@ class _FunnelSheetBody extends StatefulWidget {
 
 class _FunnelSheetBodyState extends State<_FunnelSheetBody> {
   var _loading = true;
+  var _busy = false;
   List<MetaStage> _stages = const [];
   List<MetaStaff> _staff = const [];
 
@@ -640,45 +658,60 @@ class _FunnelSheetBodyState extends State<_FunnelSheetBody> {
   }
 
   Future<void> _load() async {
+    final language = context.read<LanguageCubit>();
     try {
-      final stages = await widget.repo.getStages();
-      final staff = await widget.repo.getStaff();
+      final results = await Future.wait<Object>([
+        widget.repo.getStages(),
+        widget.repo.getStaff().catchError((Object _) => const <MetaStaff>[]),
+      ]);
       if (!mounted) return;
       setState(() {
-        _stages = stages;
-        _staff = staff;
+        _stages = results[0] as List<MetaStage>;
+        _staff = results[1] as List<MetaStaff>;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(userFacingError(e))));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(language.resolveMessage(userFacingError(e)))),
+      );
     }
   }
 
   Future<void> _stage(int id) async {
+    if (_busy) return;
+    _busy = true;
+    final language = context.read<LanguageCubit>();
     try {
       final next = await widget.repo.setThreadStage(widget.thread.id, id);
+      if (!mounted) return;
       widget.onChanged(next);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(userFacingError(e))));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(language.resolveMessage(userFacingError(e)))),
+      );
+    } finally {
+      _busy = false;
     }
   }
 
   Future<void> _assignee(int? id) async {
+    if (_busy) return;
+    _busy = true;
+    final language = context.read<LanguageCubit>();
     try {
       final next = await widget.repo.setThreadAssignee(widget.thread.id, id);
+      if (!mounted) return;
       widget.onChanged(next);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(userFacingError(e))));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(language.resolveMessage(userFacingError(e)))),
+      );
+    } finally {
+      _busy = false;
     }
   }
 

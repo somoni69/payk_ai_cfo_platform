@@ -19,18 +19,41 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
     return child;
   }
 
-  Future<void> _sharePdfBytes(List<int> bytes, String filename) async {
+  /// Force-reloads one lazy HR section and waits (bounded) until it settles.
+  Future<void> _reloadHrSection(BuildContext context, HrSection section) async {
+    final bloc = context.read<HrBloc>();
+    bloc.add(LoadHrSection(section, forceRefresh: true));
     try {
-      final tempDir = await getTemporaryDirectory();
-      final file = File('${tempDir.path}/$filename');
-      await file.writeAsBytes(bytes);
-      await SharePlus.instance.share(
-        ShareParams(files: [XFile(file.path, mimeType: 'application/pdf')]),
-      );
-      scheduleTempFileDeletion(file);
-    } catch (e) {
-      debugPrint('Error sharing PDF: $e');
+      await bloc.stream
+          .firstWhere((s) => s is! HrLoaded || !s.sectionLoading)
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      // Timeout / closed bloc: stop the refresh indicator.
     }
+  }
+
+  /// Force-reloads the core HR data for [period] and waits for the result.
+  Future<void> _reloadHrData(BuildContext context, String period) =>
+      _awaitHrReload(context.read<HrBloc>(), period);
+
+  /// Writes [bytes] to a temp file and opens the share sheet. Errors are
+  /// rethrown so every caller can tell the user what went wrong.
+  Future<void> _sharePdfBytes(
+    List<int> bytes,
+    String filename, {
+    BuildContext? context,
+  }) async {
+    final origin = shareOriginFromContext(context);
+    final tempDir = await getTemporaryDirectory();
+    final file = File('${tempDir.path}/${_safeShareFileName(filename)}');
+    await file.writeAsBytes(bytes);
+    scheduleTempFileDeletion(file);
+    await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path, mimeType: 'application/pdf')],
+        sharePositionOrigin: origin,
+      ),
+    );
   }
 
   Future<void> _exportMovementPdf(BuildContext context) async {
@@ -55,7 +78,12 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
         dateTo: to,
       );
       if (bytes.isNotEmpty) {
-        await _sharePdfBytes(bytes, 'movement_report_$period.pdf');
+        if (!context.mounted) return;
+        await _sharePdfBytes(
+          bytes,
+          'movement_report_$period.pdf',
+          context: context,
+        );
       }
     } catch (e) {
       if (context.mounted) {
@@ -180,11 +208,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
       state.orgLoaded,
       RefreshIndicator(
         onRefresh: () async {
-          final bloc = context.read<HrBloc>();
-          bloc.add(const LoadHrSection(HrSection.org, forceRefresh: true));
-          await bloc.stream.firstWhere(
-            (s) => s is HrLoaded && !s.sectionLoading,
-          );
+          await _reloadHrSection(context, HrSection.org);
         },
         child: state.orgChart.isEmpty
             ? _buildEmptyState(
@@ -308,13 +332,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
       state.attendanceLoaded,
       RefreshIndicator(
         onRefresh: () async {
-          final bloc = context.read<HrBloc>();
-          bloc.add(
-            const LoadHrSection(HrSection.attendance, forceRefresh: true),
-          );
-          await bloc.stream.firstWhere(
-            (s) => s is HrLoaded && !s.sectionLoading,
-          );
+          await _reloadHrSection(context, HrSection.attendance);
         },
         child: state.attendance.isEmpty
             ? _buildEmptyState(
@@ -404,103 +422,100 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
     DateTime workDate = DateTime.now();
     final hoursCtrl = TextEditingController(text: '8');
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: locale.translate('hr_attendance_add'),
-        builder: (context, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ExpansibleWidget<String>.selection(
-                cardPadding: EdgeInsets.zero,
-                tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                title: Text(
-                  state.employees
-                      .firstWhere(
-                        (e) => e.id == employeeId,
-                        orElse: () => state.employees.first,
-                      )
-                      .fullName,
-                  style: textStyles.bodySans.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                items: state.employees.map((e) => e.id).toList(),
-                selectedValue: employeeId,
-                itemLabelBuilder: (id) => state.employees
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [hoursCtrl],
+      title: locale.translate('hr_attendance_add'),
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ExpansibleWidget<String>.selection(
+              cardPadding: EdgeInsets.zero,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+              title: Text(
+                state.employees
                     .firstWhere(
-                      (e) => e.id == id,
+                      (e) => e.id == employeeId,
                       orElse: () => state.employees.first,
                     )
                     .fullName,
-                onSelected: (v) => setSheetState(() => employeeId = v),
-              ),
-              const SizedBox(height: 12),
-              InkWell(
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: workDate,
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime.now().add(const Duration(days: 1)),
-                  );
-                  if (picked != null) {
-                    setSheetState(() => workDate = picked);
-                  }
-                },
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: locale.translate('hr_attendance_date'),
-                    suffixIcon: const Icon(TablerIcons.calendar, size: 18),
-                  ),
-                  child: Text(
-                    formatLocalizedDateTime(
-                      context,
-                      workDate,
-                      style: LocalizedDateTimeStyle.date,
-                    ),
-                    style: textStyles.bodySans,
-                  ),
+                style: textStyles.bodySans.copyWith(
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: hoursCtrl,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                style: textStyles.bodySans,
+              items: state.employees.map((e) => e.id).toList(),
+              selectedValue: employeeId,
+              itemLabelBuilder: (id) => state.employees
+                  .firstWhere(
+                    (e) => e.id == id,
+                    orElse: () => state.employees.first,
+                  )
+                  .fullName,
+              onSelected: (v) => setSheetState(() => employeeId = v),
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: workDate,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime.now().add(const Duration(days: 1)),
+                );
+                if (picked != null && context.mounted) {
+                  setSheetState(() => workDate = picked);
+                }
+              },
+              child: InputDecorator(
                 decoration: InputDecoration(
-                  labelText: locale.translate('hr_attendance_hours'),
+                  labelText: locale.translate('hr_attendance_date'),
+                  suffixIcon: const Icon(TablerIcons.calendar, size: 18),
+                ),
+                child: Text(
+                  formatLocalizedDateTime(
+                    context,
+                    workDate,
+                    style: LocalizedDateTimeStyle.date,
+                  ),
+                  style: textStyles.bodySans,
                 ),
               ),
-            ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              final hours =
-                  parseLocalizedNumber(context, hoursCtrl.text.trim()) ?? 0;
-              if (hours <= 0 || hours > 24) return;
-              this.context.read<HrBloc>().add(
-                CreateAttendanceRequested(
-                  employeeId: employeeId,
-                  workDate: workDate,
-                  hours: hours,
-                ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(locale.translate('common_create')),
-          );
-        },
-      );
-    } finally {
-      hoursCtrl.dispose();
-    }
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: hoursCtrl,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_attendance_hours'),
+              ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            final hours =
+                parseLocalizedNumber(context, hoursCtrl.text.trim()) ?? 0;
+            if (hours <= 0 || hours > 24) return;
+            this.context.read<HrBloc>().add(
+              CreateAttendanceRequested(
+                employeeId: employeeId,
+                workDate: workDate,
+                hours: hours,
+              ),
+            );
+            Navigator.pop(context);
+          },
+          child: Text(locale.translate('common_create')),
+        );
+      },
+    );
   }
 
   Widget _buildRecruitmentTab(BuildContext context, HrLoaded state) {
@@ -513,13 +528,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
         candidates: state.candidates,
         canWrite: canWrite,
         onRefresh: () async {
-          final bloc = context.read<HrBloc>();
-          bloc.add(
-            const LoadHrSection(HrSection.recruitment, forceRefresh: true),
-          );
-          await bloc.stream.firstWhere(
-            (s) => s is HrLoaded && !s.sectionLoading,
-          );
+          await _reloadHrSection(context, HrSection.recruitment);
         },
       ),
       shimmer: const HrRecruitmentShimmer(),
@@ -533,66 +542,61 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
     final vacancyCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: locale.translate('hr_candidate_add'),
-        builder: (context, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_candidate_name'),
-                ),
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [nameCtrl, vacancyCtrl, phoneCtrl],
+      title: locale.translate('hr_candidate_add'),
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_candidate_name'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: vacancyCtrl,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_candidate_vacancy'),
-                ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: vacancyCtrl,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_candidate_vacancy'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: phoneCtrl,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_candidate_phone'),
-                ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: phoneCtrl,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_candidate_phone'),
               ),
-            ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              final name = nameCtrl.text.trim();
-              final vacancy = vacancyCtrl.text.trim();
-              if (name.isEmpty || vacancy.isEmpty) return;
-              this.context.read<HrBloc>().add(
-                CreateCandidateRequested(
-                  fullName: name,
-                  vacancy: vacancy,
-                  phone: phoneCtrl.text.trim().isEmpty
-                      ? null
-                      : phoneCtrl.text.trim(),
-                ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(locale.translate('common_create')),
-          );
-        },
-      );
-    } finally {
-      nameCtrl.dispose();
-      vacancyCtrl.dispose();
-      phoneCtrl.dispose();
-    }
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            final name = nameCtrl.text.trim();
+            final vacancy = vacancyCtrl.text.trim();
+            if (name.isEmpty || vacancy.isEmpty) return;
+            this.context.read<HrBloc>().add(
+              CreateCandidateRequested(
+                fullName: name,
+                vacancy: vacancy,
+                phone: phoneCtrl.text.trim().isEmpty
+                    ? null
+                    : phoneCtrl.text.trim(),
+              ),
+            );
+            Navigator.pop(context);
+          },
+          child: Text(locale.translate('common_create')),
+        );
+      },
+    );
   }
 
   Widget _buildNineBoxTab(BuildContext context, HrLoaded state) {
@@ -605,11 +609,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
       state.evaluationsLoaded,
       RefreshIndicator(
         onRefresh: () async {
-          final bloc = context.read<HrBloc>();
-          bloc.add(const LoadHrSection(HrSection.nineBox, forceRefresh: true));
-          await bloc.stream.firstWhere(
-            (s) => s is HrLoaded && !s.sectionLoading,
-          );
+          await _reloadHrSection(context, HrSection.nineBox);
         },
         child: state.evaluations.isEmpty
             ? _buildEmptyState(
@@ -679,97 +679,94 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
     int potential = 2;
     final noteCtrl = TextEditingController();
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: locale.translate('hr_evaluation_add'),
-        builder: (context, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ExpansibleWidget<String>.selection(
-                cardPadding: EdgeInsets.zero,
-                tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                title: Text(
-                  state.employees
-                      .firstWhere(
-                        (e) => e.id == employeeId,
-                        orElse: () => state.employees.first,
-                      )
-                      .fullName,
-                  style: textStyles.bodySans.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                items: state.employees.map((e) => e.id).toList(),
-                selectedValue: employeeId,
-                itemLabelBuilder: (id) => state.employees
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [noteCtrl],
+      title: locale.translate('hr_evaluation_add'),
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ExpansibleWidget<String>.selection(
+              cardPadding: EdgeInsets.zero,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+              title: Text(
+                state.employees
                     .firstWhere(
-                      (e) => e.id == id,
+                      (e) => e.id == employeeId,
                       orElse: () => state.employees.first,
                     )
                     .fullName,
-                onSelected: (v) => setSheetState(() => employeeId = v),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                '${locale.translate('hr_eval_performance')}: $performance',
-                style: textStyles.captionSans,
-              ),
-              Slider(
-                value: performance.toDouble(),
-                min: 1,
-                max: 3,
-                divisions: 2,
-                activeColor: colors.brand,
-                onChanged: (v) => setSheetState(() => performance = v.round()),
-              ),
-              Text(
-                '${locale.translate('hr_eval_potential')}: $potential',
-                style: textStyles.captionSans,
-              ),
-              Slider(
-                value: potential.toDouble(),
-                min: 1,
-                max: 3,
-                divisions: 2,
-                activeColor: colors.brand,
-                onChanged: (v) => setSheetState(() => potential = v.round()),
-              ),
-              TextField(
-                controller: noteCtrl,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_eval_note'),
+                style: textStyles.bodySans.copyWith(
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-            ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              this.context.read<HrBloc>().add(
-                CreateEvaluationRequested(
-                  employeeId: employeeId,
-                  period: state.period,
-                  performance: performance,
-                  potential: potential,
-                  note: noteCtrl.text.trim().isEmpty
-                      ? null
-                      : noteCtrl.text.trim(),
-                ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(locale.translate('common_create')),
-          );
-        },
-      );
-    } finally {
-      noteCtrl.dispose();
-    }
+              items: state.employees.map((e) => e.id).toList(),
+              selectedValue: employeeId,
+              itemLabelBuilder: (id) => state.employees
+                  .firstWhere(
+                    (e) => e.id == id,
+                    orElse: () => state.employees.first,
+                  )
+                  .fullName,
+              onSelected: (v) => setSheetState(() => employeeId = v),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '${locale.translate('hr_eval_performance')}: $performance',
+              style: textStyles.captionSans,
+            ),
+            Slider(
+              value: performance.toDouble(),
+              min: 1,
+              max: 3,
+              divisions: 2,
+              activeColor: colors.brand,
+              onChanged: (v) => setSheetState(() => performance = v.round()),
+            ),
+            Text(
+              '${locale.translate('hr_eval_potential')}: $potential',
+              style: textStyles.captionSans,
+            ),
+            Slider(
+              value: potential.toDouble(),
+              min: 1,
+              max: 3,
+              divisions: 2,
+              activeColor: colors.brand,
+              onChanged: (v) => setSheetState(() => potential = v.round()),
+            ),
+            TextField(
+              controller: noteCtrl,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_eval_note'),
+              ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            this.context.read<HrBloc>().add(
+              CreateEvaluationRequested(
+                employeeId: employeeId,
+                period: state.period,
+                performance: performance,
+                potential: potential,
+                note: noteCtrl.text.trim().isEmpty
+                    ? null
+                    : noteCtrl.text.trim(),
+              ),
+            );
+            Navigator.pop(context);
+          },
+          child: Text(locale.translate('common_create')),
+        );
+      },
+    );
   }
 
   Widget _buildContractsTab(BuildContext context, HrLoaded state) {
@@ -781,9 +778,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
 
     return RefreshIndicator(
       onRefresh: () async {
-        final bloc = context.read<HrBloc>();
-        bloc.add(LoadHrData(state.period, forceRefresh: true));
-        await bloc.stream.firstWhere((s) => s is! HrLoading);
+        await _reloadHrSection(context, HrSection.contracts);
       },
       child: contracts.isEmpty
           ? _buildEmptyState(
@@ -895,131 +890,128 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
     DateTime startDate = DateTime.now();
     DateTime? endDate;
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: locale.translate('hr_contract_add'),
-        builder: (context, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ExpansibleWidget<String>.selection(
-                cardPadding: EdgeInsets.zero,
-                tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                title: Text(
-                  state.employees
-                      .firstWhere(
-                        (e) => e.id == employeeId,
-                        orElse: () => state.employees.first,
-                      )
-                      .fullName,
-                  style: textStyles.bodySans.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                items: state.employees.map((e) => e.id).toList(),
-                selectedValue: employeeId,
-                itemLabelBuilder: (id) => state.employees
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [numberCtrl],
+      title: locale.translate('hr_contract_add'),
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ExpansibleWidget<String>.selection(
+              cardPadding: EdgeInsets.zero,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+              title: Text(
+                state.employees
                     .firstWhere(
-                      (e) => e.id == id,
+                      (e) => e.id == employeeId,
                       orElse: () => state.employees.first,
                     )
                     .fullName,
-                onSelected: (v) => setSheetState(() => employeeId = v),
+                style: textStyles.bodySans.copyWith(
+                  fontWeight: FontWeight.w500,
+                ),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: numberCtrl,
-                style: textStyles.bodySans,
+              items: state.employees.map((e) => e.id).toList(),
+              selectedValue: employeeId,
+              itemLabelBuilder: (id) => state.employees
+                  .firstWhere(
+                    (e) => e.id == id,
+                    orElse: () => state.employees.first,
+                  )
+                  .fullName,
+              onSelected: (v) => setSheetState(() => employeeId = v),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: numberCtrl,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_contract_number'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: startDate,
+                  firstDate: DateTime(2020),
+                  lastDate: DateTime.now().add(const Duration(days: 365)),
+                );
+                if (picked != null && context.mounted) {
+                  setSheetState(() => startDate = picked);
+                }
+              },
+              child: InputDecorator(
                 decoration: InputDecoration(
-                  labelText: locale.translate('hr_contract_number'),
+                  labelText: locale.translate('hr_contract_start'),
+                  suffixIcon: const Icon(TablerIcons.calendar, size: 18),
+                ),
+                child: Text(
+                  formatLocalizedDateTime(
+                    context,
+                    startDate,
+                    style: LocalizedDateTimeStyle.date,
+                  ),
+                  style: textStyles.bodySans,
                 ),
               ),
-              const SizedBox(height: 12),
-              InkWell(
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: startDate,
-                    firstDate: DateTime(2020),
-                    lastDate: DateTime.now().add(const Duration(days: 365)),
-                  );
-                  if (picked != null) {
-                    setSheetState(() => startDate = picked);
-                  }
-                },
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: locale.translate('hr_contract_start'),
-                    suffixIcon: const Icon(TablerIcons.calendar, size: 18),
-                  ),
-                  child: Text(
-                    formatLocalizedDateTime(
-                      context,
-                      startDate,
-                      style: LocalizedDateTimeStyle.date,
-                    ),
-                    style: textStyles.bodySans,
-                  ),
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate:
+                      endDate ?? startDate.add(const Duration(days: 365)),
+                  firstDate: startDate,
+                  lastDate: DateTime.now().add(const Duration(days: 3650)),
+                );
+                if (picked != null && context.mounted) {
+                  setSheetState(() => endDate = picked);
+                }
+              },
+              child: InputDecorator(
+                decoration: InputDecoration(
+                  labelText: locale.translate('hr_contract_end'),
+                  suffixIcon: const Icon(TablerIcons.calendar, size: 18),
+                ),
+                child: Text(
+                  endDate == null
+                      ? '—'
+                      : formatLocalizedDateTime(
+                          context,
+                          endDate!,
+                          style: LocalizedDateTimeStyle.date,
+                        ),
+                  style: textStyles.bodySans,
                 ),
               ),
-              const SizedBox(height: 12),
-              InkWell(
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate:
-                        endDate ?? startDate.add(const Duration(days: 365)),
-                    firstDate: startDate,
-                    lastDate: DateTime.now().add(const Duration(days: 3650)),
-                  );
-                  if (picked != null) {
-                    setSheetState(() => endDate = picked);
-                  }
-                },
-                child: InputDecorator(
-                  decoration: InputDecoration(
-                    labelText: locale.translate('hr_contract_end'),
-                    suffixIcon: const Icon(TablerIcons.calendar, size: 18),
-                  ),
-                  child: Text(
-                    endDate == null
-                        ? '—'
-                        : formatLocalizedDateTime(
-                            context,
-                            endDate!,
-                            style: LocalizedDateTimeStyle.date,
-                          ),
-                    style: textStyles.bodySans,
-                  ),
-                ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            final number = numberCtrl.text.trim();
+            if (number.isEmpty) return;
+            this.context.read<HrBloc>().add(
+              CreateContractRequested(
+                employeeId: employeeId,
+                number: number,
+                startDate: startDate,
+                endDate: endDate,
               ),
-            ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              final number = numberCtrl.text.trim();
-              if (number.isEmpty) return;
-              this.context.read<HrBloc>().add(
-                CreateContractRequested(
-                  employeeId: employeeId,
-                  number: number,
-                  startDate: startDate,
-                  endDate: endDate,
-                ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(locale.translate('common_create')),
-          );
-        },
-      );
-    } finally {
-      numberCtrl.dispose();
-    }
+            );
+            Navigator.pop(context);
+          },
+          child: Text(locale.translate('common_create')),
+        );
+      },
+    );
   }
 
   Widget _buildMovementTab(BuildContext context, HrLoaded state) {
@@ -1040,11 +1032,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
       state.movementLoaded,
       RefreshIndicator(
         onRefresh: () async {
-          final bloc = context.read<HrBloc>();
-          bloc.add(const LoadHrSection(HrSection.movement, forceRefresh: true));
-          await bloc.stream.firstWhere(
-            (s) => s is HrLoaded && !s.sectionLoading,
-          );
+          await _reloadHrSection(context, HrSection.movement);
         },
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -1403,9 +1391,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
     if (state.salaryRecords.isEmpty) {
       return RefreshIndicator(
         onRefresh: () async {
-          final bloc = context.read<HrBloc>();
-          bloc.add(LoadHrData(period ?? state.period, forceRefresh: true));
-          await bloc.stream.firstWhere((s) => s is! HrLoading);
+          await _reloadHrData(context, period ?? state.period);
         },
         child: _buildEmptyState(
           icon: TablerIcons.cash,
@@ -1418,9 +1404,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
 
     return RefreshIndicator(
       onRefresh: () async {
-        final bloc = context.read<HrBloc>();
-        bloc.add(LoadHrData(period ?? state.period, forceRefresh: true));
-        await bloc.stream.firstWhere((s) => s is! HrLoading);
+        await _reloadHrData(context, period ?? state.period);
       },
       child: ListView.separated(
         padding: const EdgeInsets.all(16),
@@ -1480,9 +1464,11 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                                   record.employeeId,
                                 );
                             if (bytes.isNotEmpty) {
+                              if (!context.mounted) return;
                               await _sharePdfBytes(
                                 bytes,
                                 'salary_cert_${record.employeeId}.pdf',
+                                context: context,
                               );
                             }
                           } catch (e) {
@@ -1626,118 +1612,117 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
       emailController.dispose();
       return;
     }
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: localeCubit.translate('hr_edit_employee'),
-        builder: (context, setSheetState) {
-          final language = context.watch<LanguageCubit>();
-          final selected = departments
-              .where((d) => d.id == selectedDeptId)
-              .firstOrNull;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_employee_full_name'),
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [
+        nameController,
+        posController,
+        salaryController,
+        phoneController,
+        emailController,
+      ],
+      title: localeCubit.translate('hr_edit_employee'),
+      builder: (context, setSheetState) {
+        final language = context.watch<LanguageCubit>();
+        final selected = departments
+            .where((d) => d.id == selectedDeptId)
+            .firstOrNull;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameController,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_employee_full_name'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: posController,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_position'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (departments.isNotEmpty) ...[
+              ExpansibleWidget<String?>.selection(
+                title: Text(
+                  selected?.name ?? language.translate('hr_department_none'),
+                  style: textStyles.bodySans,
                 ),
+                items: [null, ...departments.map((d) => d.id)],
+                selectedValue: selectedDeptId,
+                itemLabelBuilder: (id) {
+                  if (id == null) {
+                    return language.translate('hr_department_none');
+                  }
+                  return departments
+                          .where((d) => d.id == id)
+                          .map((d) => d.name)
+                          .firstOrNull ??
+                      id;
+                },
+                onSelected: (id) => setSheetState(() => selectedDeptId = id),
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: posController,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_position'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (departments.isNotEmpty) ...[
-                ExpansibleWidget<String?>.selection(
-                  title: Text(
-                    selected?.name ?? language.translate('hr_department_none'),
-                    style: textStyles.bodySans,
-                  ),
-                  items: [null, ...departments.map((d) => d.id)],
-                  selectedValue: selectedDeptId,
-                  itemLabelBuilder: (id) {
-                    if (id == null) {
-                      return language.translate('hr_department_none');
-                    }
-                    return departments
-                            .where((d) => d.id == id)
-                            .map((d) => d.name)
-                            .firstOrNull ??
-                        id;
-                  },
-                  onSelected: (id) => setSheetState(() => selectedDeptId = id),
-                ),
-                const SizedBox(height: 12),
-              ],
-              TextField(
-                controller: salaryController,
-                style: textStyles.bodySans,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_salary_tjs'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: phoneController,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_phone'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: emailController,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_email'),
-                ),
-              ),
             ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          final language = context.watch<LanguageCubit>();
-          return ElevatedButton(
-            onPressed: () {
-              final name = nameController.text.trim();
-              if (name.isEmpty) return;
-              hrBloc.add(
-                UpdateEmployeeRequested(
-                  emp.copyWith(
-                    fullName: name,
-                    position: posController.text.trim(),
-                    baseSalary:
-                        parseLocalizedNumber(context, salaryController.text) ??
-                        emp.baseSalary,
-                    phone: phoneController.text.trim(),
-                    email: emailController.text.trim(),
-                    departmentId: selectedDeptId,
-                  ),
+            TextField(
+              controller: salaryController,
+              style: textStyles.bodySans,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: language.translate('hr_salary_tjs'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: phoneController,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_phone'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: emailController,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_email'),
+              ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        final language = context.watch<LanguageCubit>();
+        return ElevatedButton(
+          onPressed: () {
+            final name = nameController.text.trim();
+            if (name.isEmpty) return;
+            hrBloc.add(
+              UpdateEmployeeRequested(
+                emp.copyWith(
+                  fullName: name,
+                  position: posController.text.trim(),
+                  baseSalary:
+                      parseLocalizedNumber(context, salaryController.text) ??
+                      emp.baseSalary,
+                  phone: phoneController.text.trim(),
+                  email: emailController.text.trim(),
+                  departmentId: selectedDeptId,
                 ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(language.translate('common_save')),
-          );
-        },
-      );
-    } finally {
-      nameController.dispose();
-      posController.dispose();
-      salaryController.dispose();
-      phoneController.dispose();
-      emailController.dispose();
-    }
+              ),
+            );
+            Navigator.pop(context);
+          },
+          child: Text(language.translate('common_save')),
+        );
+      },
+    );
   }
 
   Future<void> _showAddEmployeeBottomSheet(BuildContext context) async {
@@ -1774,126 +1759,125 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
           emailController.text.trim().isNotEmpty;
     }
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: localeCubit.translate('hr_hire_title'),
-        isDirty: isDirty,
-        builder: (context, setSheetState) {
-          final language = context.watch<LanguageCubit>();
-          final selected = departments
-              .where((d) => d.id == selectedDeptId)
-              .firstOrNull;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_employee_full_name'),
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [
+        nameController,
+        posController,
+        salaryController,
+        phoneController,
+        emailController,
+      ],
+      title: localeCubit.translate('hr_hire_title'),
+      isDirty: isDirty,
+      builder: (context, setSheetState) {
+        final language = context.watch<LanguageCubit>();
+        final selected = departments
+            .where((d) => d.id == selectedDeptId)
+            .firstOrNull;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameController,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_employee_full_name'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: posController,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_position'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (departments.isNotEmpty) ...[
+              ExpansibleWidget<String?>.selection(
+                title: Text(
+                  selected?.name ?? language.translate('hr_department_none'),
+                  style: textStyles.bodySans,
                 ),
+                items: [null, ...departments.map((d) => d.id)],
+                selectedValue: selectedDeptId,
+                itemLabelBuilder: (id) {
+                  if (id == null) {
+                    return language.translate('hr_department_none');
+                  }
+                  return departments
+                          .where((d) => d.id == id)
+                          .map((d) => d.name)
+                          .firstOrNull ??
+                      id;
+                },
+                onSelected: (id) => setSheetState(() => selectedDeptId = id),
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: posController,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_position'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              if (departments.isNotEmpty) ...[
-                ExpansibleWidget<String?>.selection(
-                  title: Text(
-                    selected?.name ?? language.translate('hr_department_none'),
-                    style: textStyles.bodySans,
-                  ),
-                  items: [null, ...departments.map((d) => d.id)],
-                  selectedValue: selectedDeptId,
-                  itemLabelBuilder: (id) {
-                    if (id == null) {
-                      return language.translate('hr_department_none');
-                    }
-                    return departments
-                            .where((d) => d.id == id)
-                            .map((d) => d.name)
-                            .firstOrNull ??
-                        id;
-                  },
-                  onSelected: (id) => setSheetState(() => selectedDeptId = id),
-                ),
-                const SizedBox(height: 12),
-              ],
-              TextField(
-                controller: salaryController,
-                style: textStyles.bodySans,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_salary_tjs'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: phoneController,
-                style: textStyles.bodySans,
-                keyboardType: TextInputType.phone,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_phone'),
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: emailController,
-                style: textStyles.bodySans,
-                keyboardType: TextInputType.emailAddress,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_email'),
-                ),
-              ),
             ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          final language = context.watch<LanguageCubit>();
-          return ElevatedButton(
-            onPressed: () {
-              final name = nameController.text.trim();
-              final salary =
-                  parseLocalizedNumber(context, salaryController.text) ?? 0.0;
+            TextField(
+              controller: salaryController,
+              style: textStyles.bodySans,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: language.translate('hr_salary_tjs'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: phoneController,
+              style: textStyles.bodySans,
+              keyboardType: TextInputType.phone,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_phone'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: emailController,
+              style: textStyles.bodySans,
+              keyboardType: TextInputType.emailAddress,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_email'),
+              ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        final language = context.watch<LanguageCubit>();
+        return ElevatedButton(
+          onPressed: () {
+            final name = nameController.text.trim();
+            final salary =
+                parseLocalizedNumber(context, salaryController.text) ?? 0.0;
 
-              if (name.isEmpty) return;
+            if (name.isEmpty) return;
 
-              hrBloc.add(
-                CreateEmployeeRequested(
-                  Employee(
-                    id: '',
-                    fullName: name,
-                    position: posController.text.trim(),
-                    baseSalary: salary,
-                    phone: phoneController.text.trim(),
-                    email: emailController.text.trim(),
-                    status: 'active',
-                    createdAt: DateTime.now(),
-                    departmentId: selectedDeptId,
-                  ),
+            hrBloc.add(
+              CreateEmployeeRequested(
+                Employee(
+                  id: '',
+                  fullName: name,
+                  position: posController.text.trim(),
+                  baseSalary: salary,
+                  phone: phoneController.text.trim(),
+                  email: emailController.text.trim(),
+                  status: 'active',
+                  createdAt: DateTime.now(),
+                  departmentId: selectedDeptId,
                 ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(language.translate('common_add')),
-          );
-        },
-      );
-    } finally {
-      nameController.dispose();
-      posController.dispose();
-      salaryController.dispose();
-      phoneController.dispose();
-      emailController.dispose();
-    }
+              ),
+            );
+            Navigator.pop(context);
+          },
+          child: Text(language.translate('common_add')),
+        );
+      },
+    );
   }
 
   Future<void> _showRecalcSalaryBottomSheet(
@@ -1925,81 +1909,74 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
           formulaController.text.trim() != (record.bonusFormula ?? '');
     }
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: localeCubit.translate(
-          'hr_salary_adjustment_title',
-          params: {
-            'employee': localeCubit.translateMessage(record.employeeName),
-          },
-        ),
-        isDirty: isDirty,
-        builder: (context, setSheetState) {
-          final language = context.watch<LanguageCubit>();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: baseController,
-                style: textStyles.bodySans,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_base_salary'),
-                ),
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [baseController, dedController, formulaController],
+      title: localeCubit.translate(
+        'hr_salary_adjustment_title',
+        params: {'employee': localeCubit.translateMessage(record.employeeName)},
+      ),
+      isDirty: isDirty,
+      builder: (context, setSheetState) {
+        final language = context.watch<LanguageCubit>();
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: baseController,
+              style: textStyles.bodySans,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: dedController,
-                style: textStyles.bodySans,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_deductions_penalties'),
-                ),
+              decoration: InputDecoration(
+                labelText: language.translate('hr_base_salary'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: formulaController,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: language.translate('hr_bonus_formula'),
-                  hintText: language.translate('hr_bonus_formula_hint'),
-                ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: dedController,
+              style: textStyles.bodySans,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
               ),
-            ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          final language = context.watch<LanguageCubit>();
-          return ElevatedButton(
-            onPressed: () {
-              final base = parseLocalizedNumber(context, baseController.text);
-              final ded = parseLocalizedNumber(context, dedController.text);
+              decoration: InputDecoration(
+                labelText: language.translate('hr_deductions_penalties'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: formulaController,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: language.translate('hr_bonus_formula'),
+                hintText: language.translate('hr_bonus_formula_hint'),
+              ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        final language = context.watch<LanguageCubit>();
+        return ElevatedButton(
+          onPressed: () {
+            final base = parseLocalizedNumber(context, baseController.text);
+            final ded = parseLocalizedNumber(context, dedController.text);
 
-              hrBloc.add(
-                RecalcSalaryRequested(
-                  employeeId: record.employeeId,
-                  period: record.period,
-                  baseAmount: base,
-                  deductions: ded,
-                  bonusFormula: formulaController.text.trim(),
-                ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(language.translate('hr_recalculate')),
-          );
-        },
-      );
-    } finally {
-      baseController.dispose();
-      dedController.dispose();
-      formulaController.dispose();
-    }
+            hrBloc.add(
+              RecalcSalaryRequested(
+                employeeId: record.employeeId,
+                period: record.period,
+                baseAmount: base,
+                deductions: ded,
+                bonusFormula: formulaController.text.trim(),
+              ),
+            );
+            Navigator.pop(context);
+          },
+          child: Text(language.translate('hr_recalculate')),
+        );
+      },
+    );
   }
 
   Future<void> _showAddKpiBottomSheet(
@@ -2015,101 +1992,96 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
     final planCtrl = TextEditingController();
     final factCtrl = TextEditingController(text: '0');
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: locale.translate('hr_kpi_add_title'),
-        builder: (context, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ExpansibleWidget<String>.selection(
-                cardPadding: EdgeInsets.zero,
-                tilePadding: const EdgeInsets.symmetric(horizontal: 8),
-                title: Text(
-                  state.employees
-                      .firstWhere(
-                        (e) => e.id == selectedEmpId,
-                        orElse: () => state.employees.first,
-                      )
-                      .fullName,
-                  style: textStyles.bodySans.copyWith(
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                items: state.employees.map((e) => e.id).toList(),
-                selectedValue: selectedEmpId,
-                itemLabelBuilder: (id) => state.employees
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [metricCtrl, planCtrl, factCtrl],
+      title: locale.translate('hr_kpi_add_title'),
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ExpansibleWidget<String>.selection(
+              cardPadding: EdgeInsets.zero,
+              tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+              title: Text(
+                state.employees
                     .firstWhere(
-                      (e) => e.id == id,
+                      (e) => e.id == selectedEmpId,
                       orElse: () => state.employees.first,
                     )
                     .fullName,
-                onSelected: (v) => setSheetState(() => selectedEmpId = v),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: metricCtrl,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_kpi_metric_name'),
-                  hintText: locale.translate('hr_kpi_metric_hint'),
+                style: textStyles.bodySans.copyWith(
+                  fontWeight: FontWeight.w500,
                 ),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: planCtrl,
-                style: textStyles.bodySans,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_kpi_plan_value'),
-                ),
+              items: state.employees.map((e) => e.id).toList(),
+              selectedValue: selectedEmpId,
+              itemLabelBuilder: (id) => state.employees
+                  .firstWhere(
+                    (e) => e.id == id,
+                    orElse: () => state.employees.first,
+                  )
+                  .fullName,
+              onSelected: (v) => setSheetState(() => selectedEmpId = v),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: metricCtrl,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_kpi_metric_name'),
+                hintText: locale.translate('hr_kpi_metric_hint'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: factCtrl,
-                style: textStyles.bodySans,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_kpi_fact_value'),
-                ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: planCtrl,
+              style: textStyles.bodySans,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
               ),
-            ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              final metric = metricCtrl.text.trim();
-              final plan = parseLocalizedNumber(context, planCtrl.text) ?? 0.0;
-              final fact = parseLocalizedNumber(context, factCtrl.text) ?? 0.0;
-              if (metric.isEmpty || plan <= 0) return;
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_kpi_plan_value'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: factCtrl,
+              style: textStyles.bodySans,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_kpi_fact_value'),
+              ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            final metric = metricCtrl.text.trim();
+            final plan = parseLocalizedNumber(context, planCtrl.text) ?? 0.0;
+            final fact = parseLocalizedNumber(context, factCtrl.text) ?? 0.0;
+            if (metric.isEmpty || plan <= 0) return;
 
-              hrBloc.add(
-                CreateKpiRequested(
-                  employeeId: selectedEmpId,
-                  period: state.period,
-                  metric: metric,
-                  planValue: plan,
-                  factValue: fact,
-                ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(locale.translate('common_save')),
-          );
-        },
-      );
-    } finally {
-      metricCtrl.dispose();
-      planCtrl.dispose();
-      factCtrl.dispose();
-    }
+            hrBloc.add(
+              CreateKpiRequested(
+                employeeId: selectedEmpId,
+                period: state.period,
+                metric: metric,
+                planValue: plan,
+                factValue: fact,
+              ),
+            );
+            Navigator.pop(context);
+          },
+          child: Text(locale.translate('common_save')),
+        );
+      },
+    );
   }
 
   Future<void> _showEditKpiBottomSheet(
@@ -2127,80 +2099,73 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
       text: formatLocalizedNumber(context, kpi.factValue, useGrouping: false),
     );
 
-    try {
-      await LedgerBottomSheet.show(
-        context: context,
-        title: locale.translate('hr_kpi_edit_title'),
-        builder: (context, setSheetState) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                kpi.employeeName ?? '',
-                style: textStyles.bodySans.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+    await LedgerBottomSheet.show(
+      context: context,
+      disposables: [metricCtrl, planCtrl, factCtrl],
+      title: locale.translate('hr_kpi_edit_title'),
+      builder: (context, setSheetState) {
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              kpi.employeeName ?? '',
+              style: textStyles.bodySans.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: metricCtrl,
+              style: textStyles.bodySans,
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_kpi_metric_name'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: metricCtrl,
-                style: textStyles.bodySans,
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_kpi_metric_name'),
-                ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: planCtrl,
+              style: textStyles.bodySans,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: planCtrl,
-                style: textStyles.bodySans,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_kpi_plan_value'),
-                ),
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_kpi_plan_value'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: factCtrl,
-                style: textStyles.bodySans,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: locale.translate('hr_kpi_fact_value'),
-                ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: factCtrl,
+              style: textStyles.bodySans,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
               ),
-            ],
-          );
-        },
-        footerBuilder: (context, setSheetState) {
-          return ElevatedButton(
-            onPressed: () {
-              final metric = metricCtrl.text.trim();
-              final plan = parseLocalizedNumber(context, planCtrl.text);
-              final fact = parseLocalizedNumber(context, factCtrl.text);
+              decoration: InputDecoration(
+                labelText: locale.translate('hr_kpi_fact_value'),
+              ),
+            ),
+          ],
+        );
+      },
+      footerBuilder: (context, setSheetState) {
+        return ElevatedButton(
+          onPressed: () {
+            final metric = metricCtrl.text.trim();
+            final plan = parseLocalizedNumber(context, planCtrl.text);
+            final fact = parseLocalizedNumber(context, factCtrl.text);
 
-              hrBloc.add(
-                UpdateKpiRequested(
-                  kpiId: kpi.id,
-                  metric: metric.isNotEmpty ? metric : null,
-                  planValue: plan,
-                  factValue: fact,
-                ),
-              );
-              Navigator.pop(context);
-            },
-            child: Text(locale.translate('common_save')),
-          );
-        },
-      );
-    } finally {
-      metricCtrl.dispose();
-      planCtrl.dispose();
-      factCtrl.dispose();
-    }
+            hrBloc.add(
+              UpdateKpiRequested(
+                kpiId: kpi.id,
+                metric: metric.isNotEmpty ? metric : null,
+                planValue: plan,
+                factValue: fact,
+              ),
+            );
+            Navigator.pop(context);
+          },
+          child: Text(locale.translate('common_save')),
+        );
+      },
+    );
   }
 
   Future<void> _showEmployeeDocumentsBottomSheet(
@@ -2216,23 +2181,30 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
     var loading = true;
     var busy = false;
     var started = false;
+    String? loadError;
 
     Future<void> reload(
       BuildContext sheetContext,
       void Function(void Function()) setSheetState,
     ) async {
       if (!sheetContext.mounted) return;
-      setSheetState(() => loading = true);
+      // The first load starts from inside `build`, where `loading` is already
+      // true: calling setState there would throw "setState during build".
+      if (!loading) setSheetState(() => loading = true);
       try {
         final list = await repository.getEmployeeDocuments(emp.id);
         if (!sheetContext.mounted) return;
         setSheetState(() {
           docs = list;
           loading = false;
+          loadError = null;
         });
-      } catch (_) {
+      } catch (e) {
         if (!sheetContext.mounted) return;
-        setSheetState(() => loading = false);
+        setSheetState(() {
+          loading = false;
+          loadError = userFacingError(e, fallback: ErrorKeys.loadFailed);
+        });
       }
     }
 
@@ -2256,6 +2228,26 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
         return Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (loadError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        locale.translateMessage(loadError!),
+                        style: textStyles.captionSans.copyWith(
+                          color: colors.accentRed,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => reload(context, setSheetState),
+                      child: Text(locale.translate('common_retry')),
+                    ),
+                  ],
+                ),
+              ),
             if (canManage)
               SizedBox(
                 width: double.infinity,
@@ -2293,7 +2285,12 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    locale.translateMessage(e.toString()),
+                                    locale.translateMessage(
+                                      userFacingError(
+                                        e,
+                                        fallback: ErrorKeys.saveFailed,
+                                      ),
+                                    ),
                                   ),
                                 ),
                               );
@@ -2353,13 +2350,19 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                         employeeId: emp.id,
                         documentId: doc.id,
                       );
-                      await _sharePdfBytes(bytes, doc.name);
+                      if (!context.mounted) return;
+                      await _sharePdfBytes(bytes, doc.name, context: context);
                     } catch (e) {
                       if (context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              locale.translateMessage(e.toString()),
+                              locale.translateMessage(
+                                userFacingError(
+                                  e,
+                                  fallback: ErrorKeys.loadFailed,
+                                ),
+                              ),
                             ),
                           ),
                         );
@@ -2392,7 +2395,7 @@ mixin HrExtraTabsMixin<T extends StatefulWidget> on State<T> {
                                         SnackBar(
                                           content: Text(
                                             locale.translateMessage(
-                                              e.toString(),
+                                              userFacingError(e),
                                             ),
                                           ),
                                         ),
@@ -2436,30 +2439,29 @@ class _StaffTabWidget extends StatefulWidget {
 
 class _StaffTabWidgetState extends State<_StaffTabWidget> {
   int _filterIndex = 0;
-  var _filterLoading = false;
-  Timer? _filterTimer;
   String _searchQuery = '';
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void dispose() {
-    _filterTimer?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
 
   void _selectFilter(int index) {
     if (index == _filterIndex) return;
-    _filterTimer?.cancel();
-    setState(() {
-      _filterIndex = index;
-      _filterLoading = true;
-    });
-    _filterTimer = Timer(const Duration(milliseconds: 280), () {
-      if (!mounted) return;
-      setState(() => _filterLoading = false);
-    });
+    // Local filtering is instant: no artificial shimmer. Only the archive
+    // needs a request (archived staff are a separate API query).
+    setState(() => _filterIndex = index);
+    if (index == 2 && !widget.state.archivedLoaded) {
+      context.read<HrBloc>().add(const LoadArchivedEmployees());
+    }
   }
+
+  bool get _filterLoading =>
+      _filterIndex == 2 &&
+      widget.state.archivedLoading &&
+      !widget.state.archivedLoaded;
 
   @override
   Widget build(BuildContext context) {
@@ -2468,7 +2470,10 @@ class _StaffTabWidgetState extends State<_StaffTabWidget> {
     final locale = context.watch<LanguageCubit>();
     final oCcy = localizedDecimalFormat(context);
 
-    final filtered = widget.state.employees.where((e) {
+    final source = _filterIndex == 2
+        ? widget.state.archivedEmployees
+        : widget.state.employees;
+    final filtered = source.where((e) {
       if (_filterIndex == 0 && (e.isArchived || e.status == 'fired')) {
         return false;
       }
@@ -2559,13 +2564,18 @@ class _StaffTabWidgetState extends State<_StaffTabWidget> {
           child: RefreshIndicator(
             onRefresh: () async {
               final bloc = context.read<HrBloc>();
-              bloc.add(
-                LoadHrData(
-                  widget.period ?? widget.state.period,
-                  forceRefresh: true,
-                ),
-              );
-              await bloc.stream.firstWhere((s) => s is! HrLoading);
+              if (_filterIndex == 2) {
+                bloc.add(const LoadArchivedEmployees(forceRefresh: true));
+                try {
+                  await bloc.stream
+                      .firstWhere((s) => s is! HrLoaded || !s.archivedLoading)
+                      .timeout(const Duration(seconds: 15));
+                } catch (_) {
+                  // Timeout / closed bloc: stop the refresh indicator.
+                }
+                return;
+              }
+              await _awaitHrReload(bloc, widget.period ?? widget.state.period);
             },
             child: _filterLoading
                 ? const LedgerListShimmer(itemCount: 5)
@@ -3000,14 +3010,10 @@ class _KpiTabWidgetState extends State<_KpiTabWidget> {
         Expanded(
           child: RefreshIndicator(
             onRefresh: () async {
-              final bloc = context.read<HrBloc>();
-              bloc.add(
-                LoadHrData(
-                  widget.period ?? widget.state.period,
-                  forceRefresh: true,
-                ),
+              await _awaitHrReload(
+                context.read<HrBloc>(),
+                widget.period ?? widget.state.period,
               );
-              await bloc.stream.firstWhere((s) => s is! HrLoading);
             },
             child: _selectedTab == 0
                 ? _buildAllKpisList(context, colors, textStyles, locale, oCcy)
@@ -3377,4 +3383,32 @@ class _KpiTabWidgetState extends State<_KpiTabWidget> {
       },
     );
   }
+}
+
+/// Force-reloads the core HR data for [period] and waits (bounded) for the
+/// refresh to settle — the first emission is the same data flagged
+/// `isRefreshing`, which must not stop a pull-to-refresh spinner.
+Future<void> _awaitHrReload(HrBloc bloc, String period) async {
+  bloc.add(LoadHrData(period, forceRefresh: true));
+  try {
+    await bloc.stream
+        .firstWhere((s) => s is HrError || (s is HrLoaded && !s.isRefreshing))
+        .timeout(const Duration(seconds: 15));
+  } catch (_) {
+    // Timeout / closed bloc: stop the refresh indicator.
+  }
+}
+
+/// Server-provided names must not escape the temp directory or carry path
+/// separators (`../`, `/`, backslash).
+String _safeShareFileName(String raw) {
+  var name = raw
+      .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')
+      .replaceAll('..', '_')
+      .trim();
+  if (name.isEmpty) name = 'document';
+  if (!name.toLowerCase().endsWith('.pdf') && !name.contains('.')) {
+    name = '$name.pdf';
+  }
+  return name;
 }

@@ -177,6 +177,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       client: ChatLiveClient(
         url: chatSocketUri(),
         token: ApiClient().getAccessToken,
+        onRefreshToken: ApiClient().refreshAccessToken,
       ),
     );
     WidgetsBinding.instance.addObserver(this);
@@ -192,6 +193,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     ApiClient().onUnauthorized = () {
       _authBloc.add(LogoutRequested());
     };
+    ApiClient().onAccessTokenUpdated = _chatLive.onTokenRefreshed;
     _authSub = _authBloc.stream.listen((state) {
       if (!_authBootResolved &&
           state is! AuthInitial &&
@@ -299,7 +301,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
         _chatLive.setForeground(false);
         _permissionsCubit.setForeground(false);
       case AppLifecycleState.inactive:
-        _setPrivacyShield(true);
+        // Do not flash a full-screen privacy shield on system prompts
+        // (biometric dialog, file/photo picker, notification shade).
         break;
     }
   }
@@ -314,6 +317,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_chatLive.close());
     ApiClient().onUnauthorized = null;
+    ApiClient().onAccessTokenUpdated = null;
     unawaited(_authSub?.cancel() ?? Future<void>.value());
     _router.dispose();
     _routerRefresh.dispose();

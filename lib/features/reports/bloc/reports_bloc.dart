@@ -1,4 +1,7 @@
+import 'package:bloc_concurrency/bloc_concurrency.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../core/network/user_facing_error.dart';
 
 import '../domain/report_models.dart';
 import '../domain/reports_repository.dart';
@@ -10,10 +13,11 @@ class ReportsBloc extends Bloc<ReportsEvent, ReportsState> {
   DailyReportFilters _filters = const DailyReportFilters();
 
   ReportsBloc(this._repository) : super(ReportsInitial()) {
-    on<LoadReportsData>(_onLoad);
-    on<CreateDailyReportRequested>(_onCreate);
-    on<UpdateDailyReportRequested>(_onUpdate);
-    on<DeleteDailyReportRequested>(_onDelete);
+    // Filter changes restart the load; mutations queue (no double submit).
+    on<LoadReportsData>(_onLoad, transformer: restartable());
+    on<CreateDailyReportRequested>(_onCreate, transformer: sequential());
+    on<UpdateDailyReportRequested>(_onUpdate, transformer: sequential());
+    on<DeleteDailyReportRequested>(_onDelete, transformer: sequential());
   }
 
   DailyReportFilters get filters => _filters;
@@ -31,9 +35,11 @@ class ReportsBloc extends Bloc<ReportsEvent, ReportsState> {
         filters: _filters,
         forceRefresh: event.forceRefresh,
       );
+      if (emit.isDone) return;
       emit(ReportsLoaded(dailyReports: reports, filters: _filters));
     } catch (e) {
-      emit(ReportsError(e.toString()));
+      if (emit.isDone) return;
+      emit(ReportsError(userFacingError(e, fallback: ErrorKeys.loadFailed)));
     }
   }
 
@@ -48,6 +54,7 @@ class ReportsBloc extends Bloc<ReportsEvent, ReportsState> {
     try {
       await _repository.createDailyReport(event.input);
       final reports = await _repository.getDailyReports(filters: _filters);
+      if (emit.isDone) return;
       emit(
         ReportsLoaded(
           dailyReports: reports,
@@ -56,12 +63,14 @@ class ReportsBloc extends Bloc<ReportsEvent, ReportsState> {
         ),
       );
     } catch (e) {
-      if (current is ReportsLoaded) {
-        emit(
-          current.copyWith(actionInProgress: false, actionError: e.toString()),
-        );
+      if (emit.isDone) return;
+      final message = userFacingError(e, fallback: ErrorKeys.saveFailed);
+      // Re-read: a reload may have replaced the list while we waited.
+      final latest = state is ReportsLoaded ? state as ReportsLoaded : current;
+      if (latest is ReportsLoaded) {
+        emit(latest.copyWith(actionInProgress: false, actionError: message));
       } else {
-        emit(ReportsError(e.toString()));
+        emit(ReportsError(message));
       }
     }
   }
@@ -77,6 +86,7 @@ class ReportsBloc extends Bloc<ReportsEvent, ReportsState> {
     try {
       await _repository.updateDailyReport(event.id, event.input);
       final reports = await _repository.getDailyReports(filters: _filters);
+      if (emit.isDone) return;
       emit(
         ReportsLoaded(
           dailyReports: reports,
@@ -85,12 +95,14 @@ class ReportsBloc extends Bloc<ReportsEvent, ReportsState> {
         ),
       );
     } catch (e) {
-      if (current is ReportsLoaded) {
-        emit(
-          current.copyWith(actionInProgress: false, actionError: e.toString()),
-        );
+      if (emit.isDone) return;
+      final message = userFacingError(e, fallback: ErrorKeys.saveFailed);
+      // Re-read: a reload may have replaced the list while we waited.
+      final latest = state is ReportsLoaded ? state as ReportsLoaded : current;
+      if (latest is ReportsLoaded) {
+        emit(latest.copyWith(actionInProgress: false, actionError: message));
       } else {
-        emit(ReportsError(e.toString()));
+        emit(ReportsError(message));
       }
     }
   }
@@ -106,6 +118,7 @@ class ReportsBloc extends Bloc<ReportsEvent, ReportsState> {
     try {
       await _repository.deleteDailyReport(event.id);
       final reports = await _repository.getDailyReports(filters: _filters);
+      if (emit.isDone) return;
       emit(
         ReportsLoaded(
           dailyReports: reports,
@@ -114,12 +127,14 @@ class ReportsBloc extends Bloc<ReportsEvent, ReportsState> {
         ),
       );
     } catch (e) {
-      if (current is ReportsLoaded) {
-        emit(
-          current.copyWith(actionInProgress: false, actionError: e.toString()),
-        );
+      if (emit.isDone) return;
+      final message = userFacingError(e, fallback: ErrorKeys.saveFailed);
+      // Re-read: a reload may have replaced the list while we waited.
+      final latest = state is ReportsLoaded ? state as ReportsLoaded : current;
+      if (latest is ReportsLoaded) {
+        emit(latest.copyWith(actionInProgress: false, actionError: message));
       } else {
-        emit(ReportsError(e.toString()));
+        emit(ReportsError(message));
       }
     }
   }

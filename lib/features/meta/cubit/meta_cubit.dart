@@ -24,6 +24,10 @@ class MetaCubit extends Cubit<MetaState> {
   static const typingEvery = Duration(seconds: 6);
   int? _typingThreadId;
   DateTime? _typingSentAt;
+  int _loadSeq = 0;
+  int _rereadSeq = 0;
+  int? _rereadInFlightThreadId;
+  int? _rereadQueuedThreadId;
 
   /// With [live], server events update the screen and polling runs only
   /// while the socket is down.
@@ -43,6 +47,7 @@ class MetaCubit extends Cubit<MetaState> {
 
   Future<void> load({String? channel, bool silent = false}) async {
     final activeChannel = channel ?? state.selectedChannel;
+    final seq = ++_loadSeq;
     if (!silent) {
       emit(
         state.copyWith(
@@ -59,7 +64,7 @@ class MetaCubit extends Cubit<MetaState> {
           channel: activeChannel.isEmpty ? null : activeChannel,
         ),
       ]);
-      if (isClosed) return;
+      if (isClosed || seq != _loadSeq) return;
       final status = results[0] as MetaStatus;
       final threads = results[1] as List<MetaThread>;
 
@@ -71,7 +76,7 @@ class MetaCubit extends Cubit<MetaState> {
         } catch (_) {
           // Keep what is on screen; the next refresh retries.
         }
-        if (isClosed) return;
+        if (isClosed || seq != _loadSeq) return;
         if (state.selectedThread?.id != selected.id) messages = state.messages;
       }
 
@@ -85,7 +90,8 @@ class MetaCubit extends Cubit<MetaState> {
         ),
       );
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed || seq != _loadSeq) return;
+      if (silent) return;
       emit(
         state.copyWith(
           isLoading: false,
@@ -112,9 +118,11 @@ class MetaCubit extends Cubit<MetaState> {
       );
       return;
     }
+    final switched = thread.id != state.selectedThread?.id;
     emit(
       state.copyWith(
         selectedThread: thread,
+        messages: switched ? const [] : null,
         isLoadingMessages: true,
         clearError: true,
       ),
@@ -134,18 +142,20 @@ class MetaCubit extends Cubit<MetaState> {
     }
   }
 
-  Future<void> sendMessage(String text) async {
+  Future<bool> sendMessage(String text) async {
     final selected = state.selectedThread;
-    if (selected == null || text.trim().isEmpty || state.isSending) return;
+    if (selected == null || text.trim().isEmpty || state.isSending) {
+      return false;
+    }
 
     composerStopped();
     emit(state.copyWith(isSending: true, clearError: true));
     try {
       final sent = await _repository.reply(selected.id, text.trim());
-      if (isClosed) return;
+      if (isClosed) return true;
       if (state.selectedThread?.id != selected.id) {
         emit(state.copyWith(isSending: false));
-        return;
+        return true;
       }
       emit(
         state.copyWith(
@@ -153,14 +163,16 @@ class MetaCubit extends Cubit<MetaState> {
           isSending: false,
         ),
       );
+      return true;
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed) return false;
       emit(
         state.copyWith(
           isSending: false,
           error: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
+      return false;
     }
   }
 
@@ -263,25 +275,27 @@ class MetaCubit extends Cubit<MetaState> {
     }
   }
 
-  Future<void> linkClient(int clientId) async {
+  Future<bool> linkClient(int clientId) async {
     final selected = state.selectedThread;
-    if (selected == null) return;
+    if (selected == null) return false;
     try {
       final updated = await _repository.linkClient(selected.id, clientId);
-      if (isClosed) return;
+      if (isClosed) return true;
       final threadIdx = state.threads.indexWhere((t) => t.id == selected.id);
       List<MetaThread> threads = state.threads;
       if (threadIdx != -1) {
         threads = List<MetaThread>.from(state.threads)..[threadIdx] = updated;
       }
       emit(state.copyWith(selectedThread: updated, threads: threads));
+      return true;
     } catch (e) {
-      if (isClosed) return;
+      if (isClosed) return false;
       emit(
         state.copyWith(
           error: userFacingError(e, fallback: ErrorKeys.saveFailed),
         ),
       );
+      return false;
     }
   }
 
@@ -421,12 +435,31 @@ class MetaCubit extends Cubit<MetaState> {
   }
 
   Future<void> _rereadOpen(int threadId) async {
+    if (_rereadInFlightThreadId == threadId) {
+      _rereadQueuedThreadId = threadId;
+      return;
+    }
+    _rereadInFlightThreadId = threadId;
+    final seq = ++_rereadSeq;
     try {
       final messages = await _repository.getMessages(threadId);
-      if (isClosed || state.selectedThread?.id != threadId) return;
+      if (isClosed ||
+          seq != _rereadSeq ||
+          state.selectedThread?.id != threadId) {
+        return;
+      }
       emit(state.copyWith(messages: messages));
     } catch (_) {
       // The pushed message is already on screen.
+    } finally {
+      if (_rereadInFlightThreadId == threadId) {
+        _rereadInFlightThreadId = null;
+      }
+      final queued = _rereadQueuedThreadId;
+      _rereadQueuedThreadId = null;
+      if (queued != null && !isClosed && state.selectedThread?.id == queued) {
+        unawaited(_rereadOpen(queued));
+      }
     }
   }
 
@@ -468,6 +501,7 @@ class MetaCubit extends Cubit<MetaState> {
 
   @override
   Future<void> close() async {
+    _rereadQueuedThreadId = null;
     composerStopped();
     stopPolling();
     await _eventSub?.cancel();

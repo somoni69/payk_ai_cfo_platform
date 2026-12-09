@@ -184,7 +184,14 @@ class _RaffleFormSheetState extends State<_RaffleFormSheet> {
 
   Future<void> _save() async {
     final winners = int.tryParse(_winners.text.trim()) ?? 0;
-    if (_title.text.trim().isEmpty || winners <= 0) return;
+    if (_title.text.trim().isEmpty || winners <= 0) {
+      setState(
+        () => _error = context.read<LanguageCubit>().translate(
+          'error_validation',
+        ),
+      );
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -345,6 +352,8 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
   final _search = TextEditingController();
   Timer? _debounce;
   var _loading = true;
+  var _loadingMore = false;
+  var _codesSeq = 0;
   var _busy = false;
   var _changed = false;
   String? _error;
@@ -367,15 +376,20 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
   }
 
   Future<void> _load() async {
+    final seq = ++_codesSeq;
     try {
       final repo = context.read<LoyaltyRepository>();
-      final detail = await repo.raffle(widget.id);
-      final codes = await repo.raffleCodes(
-        widget.id,
-        q: _search.text,
-        state: _codeState.isEmpty ? null : _codeState,
-      );
-      if (!mounted) return;
+      final results = await Future.wait<Object>([
+        repo.raffle(widget.id),
+        repo.raffleCodes(
+          widget.id,
+          q: _search.text,
+          state: _codeState.isEmpty ? null : _codeState,
+        ),
+      ]);
+      if (!mounted || seq != _codesSeq) return;
+      final detail = results[0] as RaffleDetail;
+      final codes = results[1] as RaffleCodesPage;
       setState(() {
         _detail = detail;
         _codes = codes.items;
@@ -384,7 +398,7 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
         _error = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || seq != _codesSeq) return;
       setState(() {
         _error = error.toString();
         _loading = false;
@@ -393,6 +407,9 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
   }
 
   Future<void> _loadCodes({bool append = false}) async {
+    if (append && _loadingMore) return;
+    final seq = append ? _codesSeq : ++_codesSeq;
+    if (append) setState(() => _loadingMore = true);
     try {
       final beforeId = append && _codes.isNotEmpty ? _codes.last.id : null;
       final page = await context.read<LoyaltyRepository>().raffleCodes(
@@ -401,14 +418,18 @@ class _RaffleDetailSheetState extends State<_RaffleDetailSheet> {
         state: _codeState.isEmpty ? null : _codeState,
         beforeId: beforeId,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _codesSeq) return;
       setState(() {
         _codes = append ? [..._codes, ...page.items] : page.items;
         _moreCodes = page.more;
+        _loadingMore = false;
       });
     } catch (error) {
-      if (!mounted) return;
-      setState(() => _error = error.toString());
+      if (!mounted || seq != _codesSeq) return;
+      setState(() {
+        _error = error.toString();
+        _loadingMore = false;
+      });
     }
   }
 

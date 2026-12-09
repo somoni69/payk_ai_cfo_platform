@@ -40,18 +40,29 @@ final class AppErrorReporter {
   /// Release: no console noise; buffer only unless a custom sink is installed.
   static void installDefaultSinks() {
     installSink((error, stackTrace, context) {
-      _buffer(error, stackTrace, context);
+      final message = error is _SanitizedError
+          ? error.message
+          : _sanitize('$error');
+      _bufferSanitized(message, stackTrace, context);
       if (kDebugMode) {
-        debugPrint('[AppErrorReporter:$context] ${_sanitize('$error')}');
+        debugPrint('[AppErrorReporter:$context] $message');
       }
     });
   }
 
   static void _buffer(Object error, StackTrace stackTrace, String context) {
+    _bufferSanitized(_sanitize('$error'), stackTrace, context);
+  }
+
+  static void _bufferSanitized(
+    String sanitizedMessage,
+    StackTrace stackTrace,
+    String context,
+  ) {
     _recent.addLast(
       _BufferedError(
         context: context,
-        message: _sanitize('$error'),
+        message: sanitizedMessage,
         // Never store full stacks with potential tokens in long-lived memory.
         stackHint: _sanitize(
           stackTrace.toString().split('\n').take(4).join(' | '),
@@ -64,77 +75,59 @@ final class AppErrorReporter {
     }
   }
 
+  static final RegExp _bearerRe = RegExp(
+    r'Bearer\s+[A-Za-z0-9\-._~+/]+=*',
+    caseSensitive: false,
+  );
+  static final RegExp _jwtRe = RegExp(
+    r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+',
+  );
+  static final RegExp _passwordRe = RegExp(
+    r'("?(?:password|pass|client_secret|token_secret)"?\s*[:=]\s*)"?[^",}\s]+"?',
+    caseSensitive: false,
+  );
+  static final RegExp _otpRe = RegExp(
+    r'("?(?:code|otp|sms_code|pin|two_factor_code)"?\s*[:=]\s*)"?\d{4,8}"?',
+    caseSensitive: false,
+  );
+  static final RegExp _tokenFieldRe = RegExp(
+    r'("?(?:refresh_token|access_token|apiKey|api_key|secret)"?\s*[:=]\s*)"[^"]+"',
+    caseSensitive: false,
+  );
+  static final RegExp _cardRe = RegExp(r'\b(?:\d[ -]*?){13,19}\b');
+  static final RegExp _queryTokenRe = RegExp(
+    r'([?&](?:token|access_token|refresh_token|api_key)=)[^&\s]+',
+    caseSensitive: false,
+  );
+  static final RegExp _unquotedTokenRe = RegExp(
+    r'\b(token|access_token|refresh_token|api_key)\s*=\s*[^\s&,;]+',
+    caseSensitive: false,
+  );
+  static final RegExp _emailRe = RegExp(
+    r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b',
+  );
+  static final RegExp _phoneRe = RegExp(
+    r'("?(?:phone|tel)"?\s*[:=]\s*"?)\+?\d[\d\s()-]{7,}\d',
+    caseSensitive: false,
+  );
+
   /// Strips JWT-like blobs, Authorization headers, OTP codes, PINs, tokens,
   /// passwords, and payment card numbers from free-form text.
   static String _sanitize(String raw) {
     var text = raw;
-    // Authorization & Bearer tokens
-    text = text.replaceAll(
-      RegExp(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', caseSensitive: false),
-      'Bearer <redacted>',
-    );
-    // JWT tokens (3-part base64url)
-    text = text.replaceAll(
-      RegExp(r'eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+'),
-      '<jwt-redacted>',
-    );
-    // Passwords and client secrets
+    text = text.replaceAll(_bearerRe, 'Bearer <redacted>');
+    text = text.replaceAll(_jwtRe, '<jwt-redacted>');
+    text = text.replaceAllMapped(_passwordRe, (m) => '${m[1]}"<redacted_pwd>"');
+    text = text.replaceAllMapped(_otpRe, (m) => '${m[1]}"<redacted_code>"');
     text = text.replaceAllMapped(
-      RegExp(
-        r'("?(?:password|pass|client_secret|token_secret)"?\s*[:=]\s*)"?[^",}\s]+"?',
-        caseSensitive: false,
-      ),
-      (m) => '${m[1]}"<redacted_pwd>"',
-    );
-    // 2FA / OTP codes & PINs
-    text = text.replaceAllMapped(
-      RegExp(
-        r'("?(?:code|otp|sms_code|pin|two_factor_code)"?\s*[:=]\s*)"?\d{4,8}"?',
-        caseSensitive: false,
-      ),
-      (m) => '${m[1]}"<redacted_code>"',
-    );
-    // Refresh & Access Tokens, API keys in JSON or query params
-    text = text.replaceAllMapped(
-      RegExp(
-        r'("?(?:refresh_token|access_token|apiKey|api_key|secret)"?\s*[:=]\s*)"[^"]+"',
-        caseSensitive: false,
-      ),
+      _tokenFieldRe,
       (m) => '${m[1]}"<redacted_token>"',
     );
-    // Payment card PANs (13-19 digits with optional spaces/hyphens)
-    text = text.replaceAll(
-      RegExp(r'\b(?:\d[ -]*?){13,19}\b'),
-      '<card-redacted>',
-    );
-    // Tokens in query strings: ?token=..., &access_token=...
-    text = text.replaceAllMapped(
-      RegExp(
-        r'([?&](?:token|access_token|refresh_token|api_key)=)[^&\s]+',
-        caseSensitive: false,
-      ),
-      (m) => '${m[1]}<redacted>',
-    );
-    // Unquoted key=value credentials outside a query string.
-    text = text.replaceAllMapped(
-      RegExp(
-        r'\b(token|access_token|refresh_token|api_key)\s*=\s*[^\s&,;]+',
-        caseSensitive: false,
-      ),
-      (m) => '${m[1]}=<redacted>',
-    );
-    // Email addresses and explicitly labelled phone numbers.
-    text = text.replaceAll(
-      RegExp(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'),
-      '<email-redacted>',
-    );
-    text = text.replaceAllMapped(
-      RegExp(
-        r'("?(?:phone|tel)"?\s*[:=]\s*"?)\+?\d[\d\s()-]{7,}\d',
-        caseSensitive: false,
-      ),
-      (m) => '${m[1]}<phone-redacted>',
-    );
+    text = text.replaceAll(_cardRe, '<card-redacted>');
+    text = text.replaceAllMapped(_queryTokenRe, (m) => '${m[1]}<redacted>');
+    text = text.replaceAllMapped(_unquotedTokenRe, (m) => '${m[1]}=<redacted>');
+    text = text.replaceAll(_emailRe, '<email-redacted>');
+    text = text.replaceAllMapped(_phoneRe, (m) => '${m[1]}<phone-redacted>');
     return text;
   }
 

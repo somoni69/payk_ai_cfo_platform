@@ -78,11 +78,26 @@ double? rateAt({
   return minuteOfDay <= until ? dayRate : eveningRate;
 }
 
-/// Минут до полуночи от минуты суток.
-int minutesToClose(int minuteOfDay) => 24 * 60 - minuteOfDay;
+/// Минута закрытия по тарифу («24:00» → 1440). Пустое/битое — полночь.
+int closeMinuteOf(String closeAt) {
+  final minute = hhmmToMinute(closeAt);
+  if (minute == null || minute <= 0 || minute > 24 * 60) return 24 * 60;
+  return minute;
+}
 
-/// Сколько ещё можно купить с этой минуты, шагом полчаса.
-int cappedMinutes(int minuteOfDay) => (minutesToClose(minuteOfDay) ~/ 30) * 30;
+/// Минут до закрытия (по умолчанию — до полуночи) от минуты суток.
+int minutesToClose(int minuteOfDay, {int closeMinute = 24 * 60}) =>
+    closeMinute - minuteOfDay;
+
+/// Сколько ещё можно купить с этой минуты, шагом тарифа (по умолчанию 30).
+int cappedMinutes(
+  int minuteOfDay, {
+  int closeMinute = 24 * 60,
+  int stepMinutes = 30,
+}) {
+  final step = stepMinutes > 0 ? stepMinutes : 30;
+  return (minutesToClose(minuteOfDay, closeMinute: closeMinute) ~/ step) * step;
+}
 
 double playroomPrice(int people, double rate, int minutes) {
   return (people * rate * minutes * 100 / 60).round() / 100;

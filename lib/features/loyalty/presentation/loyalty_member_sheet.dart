@@ -31,7 +31,14 @@ class LoyaltyMemberSheet extends StatefulWidget {
 
 class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
   var _loading = true;
+  var _busy = false;
+  var _loadingMorePurchases = false;
+  var _purchasesSeq = 0;
+  var _abcSeq = 0;
   String? _error;
+  String? _segmentError;
+  String? _purchasesError;
+  String? _abcError;
   LoyaltyMemberCard? _card;
   LoyaltySegmentCard? _segment;
   MemberPurchasesPage? _purchases;
@@ -69,24 +76,34 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
 
   Future<void> _loadSegment() async {
     if (_segment != null) return;
+    setState(() => _segmentError = null);
     try {
       final seg = await context.read<LoyaltyRepository>().memberSegment(
         widget.id,
       );
       if (mounted) setState(() => _segment = seg);
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _segmentError = error.toString());
     }
   }
 
   Future<void> _loadPurchases({bool more = false}) async {
+    if (more && _loadingMorePurchases) return;
+    final seq = more ? _purchasesSeq : ++_purchasesSeq;
+    setState(() {
+      if (more) {
+        _loadingMorePurchases = true;
+      } else {
+        _purchasesError = null;
+      }
+    });
     try {
       final page = await context.read<LoyaltyRepository>().memberPurchases(
         widget.id,
         fmt: _purchasesFmt,
         beforeId: more ? _purchases?.nextBeforeId : null,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _purchasesSeq) return;
       setState(() {
         _purchases = more && _purchases != null
             ? MemberPurchasesPage(
@@ -94,13 +111,20 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                 nextBeforeId: page.nextBeforeId,
               )
             : page;
+        _loadingMorePurchases = false;
       });
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (!mounted || seq != _purchasesSeq) return;
+      setState(() {
+        _purchasesError = error.toString();
+        _loadingMorePurchases = false;
+      });
     }
   }
 
   Future<void> _loadAbc() async {
+    final seq = ++_abcSeq;
+    setState(() => _abcError = null);
     try {
       final abc = await context.read<LoyaltyRepository>().memberAbc(
         widget.id,
@@ -108,14 +132,19 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
         by: _abcBy,
         metric: _abcMetric,
       );
-      if (mounted) setState(() => _abc = abc);
+      if (mounted && seq == _abcSeq) setState(() => _abc = abc);
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted && seq == _abcSeq) {
+        setState(() => _abcError = error.toString());
+      }
     }
   }
 
   void _selectTab(String tab) {
-    setState(() => _tab = tab);
+    setState(() {
+      _tab = tab;
+      _error = null;
+    });
     if (tab == 'segment') _loadSegment();
     if (tab == 'purchases' && _purchases == null) _loadPurchases();
     if (tab == 'abc' && _abc == null) _loadAbc();
@@ -331,7 +360,20 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                       ),
                     ),
                 ] else if (_tab == 'segment') ...[
-                  if (_segment == null)
+                  if (_segmentError != null && _segment == null)
+                    Column(
+                      children: [
+                        Text(
+                          language.resolveMessage(_segmentError!),
+                          style: TextStyle(color: colors.accentRed),
+                        ),
+                        TextButton(
+                          onPressed: _loadSegment,
+                          child: Text(language.translate('common_retry')),
+                        ),
+                      ],
+                    )
+                  else if (_segment == null)
                     const Center(child: CircularProgressIndicator())
                   else ...[
                     for (final entry in _segment!.windows.entries)
@@ -385,7 +427,20 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  if (_purchases == null)
+                  if (_purchasesError != null && _purchases == null)
+                    Column(
+                      children: [
+                        Text(
+                          language.resolveMessage(_purchasesError!),
+                          style: TextStyle(color: colors.accentRed),
+                        ),
+                        TextButton(
+                          onPressed: _loadPurchases,
+                          child: Text(language.translate('common_retry')),
+                        ),
+                      ],
+                    )
+                  else if (_purchases == null)
                     const Center(child: CircularProgressIndicator())
                   else if (_purchases!.items.isEmpty)
                     Text(language.translate('loyalty_m360_purchases_empty'))
@@ -422,7 +477,9 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                       ),
                     if (_purchases!.nextBeforeId != null)
                       TextButton(
-                        onPressed: () => _loadPurchases(more: true),
+                        onPressed: _loadingMorePurchases
+                            ? null
+                            : () => _loadPurchases(more: true),
                         child: Text(language.translate('loyalty_more')),
                       ),
                   ],
@@ -472,7 +529,20 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
                     ],
                   ),
                   const SizedBox(height: 6),
-                  if (_abc == null)
+                  if (_abcError != null && _abc == null)
+                    Column(
+                      children: [
+                        Text(
+                          language.resolveMessage(_abcError!),
+                          style: TextStyle(color: colors.accentRed),
+                        ),
+                        TextButton(
+                          onPressed: _loadAbc,
+                          child: Text(language.translate('common_retry')),
+                        ),
+                      ],
+                    )
+                  else if (_abc == null)
                     const Center(child: CircularProgressIndicator())
                   else ...[
                     if (_abc!.favourites.isNotEmpty)
@@ -562,10 +632,13 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
     final bText = birth.text.trim();
     final rText = reason.text.trim();
     final cText = country.text.trim();
-    birth.dispose();
-    reason.dispose();
-    country.dispose();
-    if (ok != true || !mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      birth.dispose();
+      reason.dispose();
+      country.dispose();
+    });
+    if (ok != true || !mounted || _busy) return;
+    _busy = true;
     try {
       final birthChanged =
           bText.isNotEmpty && bText != (member.birthDate ?? '');
@@ -577,9 +650,12 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
         isStaff: isStaff != member.isStaff ? isStaff : null,
       );
       _changed = true;
+      if (!mounted) return;
       await _load();
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
+    } finally {
+      _busy = false;
     }
   }
 
@@ -637,18 +713,22 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
     );
     final text = reason.text.trim();
     final sum = amount.text.trim().replaceAll(',', '.');
-    reason.dispose();
-    amount.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      reason.dispose();
+      amount.dispose();
+    });
     if (ok != true || text.length < 3) return null;
     return withAmount ? '$sum|$text' : text;
   }
 
   Future<void> _adjust() async {
+    if (_busy) return;
     final language = context.read<LanguageCubit>();
     final packed = await _askReason(language.translate('loyalty_adjust'));
-    if (packed == null || !mounted) return;
+    if (packed == null || !mounted || _busy) return;
     final parts = packed.split('|');
     if (parts.length < 2 || parts[0].isEmpty) return;
+    _busy = true;
     try {
       await context.read<LoyaltyRepository>().adjustMember(
         widget.id,
@@ -656,14 +736,18 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
         reason: parts.sublist(1).join('|'),
       );
       _changed = true;
+      if (!mounted) return;
       await _load();
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
+    } finally {
+      _busy = false;
     }
   }
 
   Future<void> _wholesale(String action) async {
+    if (_busy) return;
     final language = context.read<LanguageCubit>();
     final reason = await _askReason(
       language.translate(
@@ -672,7 +756,8 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
             : 'loyalty_wholesale_dismiss',
       ),
     );
-    if (reason == null || !mounted) return;
+    if (reason == null || !mounted || _busy) return;
+    _busy = true;
     try {
       await context.read<LoyaltyRepository>().setWholesale(
         widget.id,
@@ -680,10 +765,13 @@ class _LoyaltyMemberSheetState extends State<LoyaltyMemberSheet> {
         reason: reason,
       );
       _changed = true;
+      if (!mounted) return;
       await _load();
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = error.toString());
+    } finally {
+      _busy = false;
     }
   }
 }

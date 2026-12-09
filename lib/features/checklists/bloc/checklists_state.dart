@@ -18,11 +18,20 @@ class ChecklistsLoaded extends ChecklistsState {
   final List<ChecklistSummaryRow> summary;
   final String? actionMessage;
 
+  /// Bumped with every new [actionMessage] so the same text can be shown
+  /// twice and rebuilds never replay an old one.
+  final int actionNonce;
+
+  /// Whether [actionMessage] reports a failure.
+  final bool actionIsError;
+
   const ChecklistsLoaded({
     required this.todayRuns,
     this.templates = const [],
     this.summary = const [],
     this.actionMessage,
+    this.actionNonce = 0,
+    this.actionIsError = false,
   });
 
   ChecklistsLoaded copyWith({
@@ -31,17 +40,29 @@ class ChecklistsLoaded extends ChecklistsState {
     List<ChecklistSummaryRow>? summary,
     String? actionMessage,
     bool clearAction = false,
+    bool actionIsError = false,
   }) {
     return ChecklistsLoaded(
       todayRuns: todayRuns ?? this.todayRuns,
       templates: templates ?? this.templates,
       summary: summary ?? this.summary,
       actionMessage: clearAction ? null : (actionMessage ?? this.actionMessage),
+      actionNonce: actionMessage != null ? actionNonce + 1 : actionNonce,
+      actionIsError: actionMessage != null
+          ? actionIsError
+          : (clearAction ? false : this.actionIsError),
     );
   }
 
   @override
-  List<Object?> get props => [todayRuns, templates, summary, actionMessage];
+  List<Object?> get props => [
+    todayRuns,
+    templates,
+    summary,
+    actionMessage,
+    actionNonce,
+    actionIsError,
+  ];
 }
 
 class ChecklistsError extends ChecklistsState {

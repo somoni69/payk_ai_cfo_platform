@@ -122,7 +122,7 @@ class ApiTasksRepository implements TasksRepository {
       return _mapTask(Map<String, dynamic>.from(response.data as Map));
     } catch (e) {
       throw RepositoryFailure(
-        userFacingError(e, fallback: ErrorKeys.loadFailed),
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -154,7 +154,7 @@ class ApiTasksRepository implements TasksRepository {
       return _mapTask(Map<String, dynamic>.from(response.data as Map));
     } catch (e) {
       throw RepositoryFailure(
-        userFacingError(e, fallback: ErrorKeys.loadFailed),
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -195,7 +195,7 @@ class ApiTasksRepository implements TasksRepository {
       );
     } catch (e) {
       throw RepositoryFailure(
-        userFacingError(e, fallback: ErrorKeys.loadFailed),
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -219,7 +219,7 @@ class ApiTasksRepository implements TasksRepository {
       );
     } catch (e) {
       throw RepositoryFailure(
-        userFacingError(e, fallback: ErrorKeys.loadFailed),
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -230,7 +230,7 @@ class ApiTasksRepository implements TasksRepository {
       await _apiClient.dio.delete('/tasks/projects/$projectId');
     } catch (e) {
       throw RepositoryFailure(
-        userFacingError(e, fallback: ErrorKeys.loadFailed),
+        userFacingError(e, fallback: ErrorKeys.saveFailed),
       );
     }
   }
@@ -299,7 +299,7 @@ class ApiTasksRepository implements TasksRepository {
           status: map['status'] ?? 'new',
           blocksCount: map['blocks_count'] ?? 0,
           dueDate: map['due_date'] != null
-              ? DateTime.parse(map['due_date'])
+              ? DateTime.tryParse(map['due_date'].toString())
               : null,
         );
       }).toList();
