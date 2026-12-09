@@ -34,7 +34,9 @@ jobs:
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: "3.44.8"
+          # Keep in step with the team's local SDK: dart format output differs
+          # between versions, so a lagging CI fails on code formatted locally.
+          flutter-version: "3.50.1"
           channel: stable
           cache: true
 
