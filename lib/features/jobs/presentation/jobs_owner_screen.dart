@@ -314,15 +314,21 @@ class _JobsOwnerScreenState extends State<JobsOwnerScreen> {
                 Expanded(
                   child: TabBarView(
                     children: [
-                      _list(_queue.isEmpty, 'jobs_owner_queueEmpty', [
-                        for (final q in _queue) _queueCard(q),
-                      ], emptyText: 'jobs_owner_queueEmptyDesc'),
+                      _list(
+                        emptyText: 'jobs_owner_queueEmptyDesc',
+                        _queue.isEmpty,
+                        'jobs_owner_queueEmpty',
+                        [for (final q in _queue) _queueCard(q)],
+                      ),
                       _list(_partners.isEmpty, 'jobs_owner_companiesEmpty', [
                         for (final p in _partners) _partnerCard(p),
                       ]),
-                      _list(_complaints.isEmpty, 'jobs_owner_complaintsEmpty', [
-                        for (final c in _complaints) _complaintCard(c),
-                      ], emptyText: 'jobs_owner_complaintsEmptyDesc'),
+                      _list(
+                        emptyText: 'jobs_owner_complaintsEmptyDesc',
+                        _complaints.isEmpty,
+                        'jobs_owner_complaintsEmpty',
+                        [for (final c in _complaints) _complaintCard(c)],
+                      ),
                       _list(false, '', [
                         _pricesCard(settings),
                         if (_promo.isEmpty)
