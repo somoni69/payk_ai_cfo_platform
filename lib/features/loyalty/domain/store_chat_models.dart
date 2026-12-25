@@ -237,6 +237,9 @@ class StoreMessage {
     this.card,
     this.deliveredAt,
     this.readAt,
+    this.editableUntil,
+    this.editedAt,
+    this.editedByName,
   });
 
   final int id;
@@ -256,6 +259,19 @@ class StoreMessage {
   final String createdAt;
   final String? deliveredAt;
   final String? readAt;
+
+  /// До какого времени текст можно исправить; null — не исправляется.
+  final String? editableUntil;
+
+  /// Когда и кто исправил последний раз; null — не исправляли.
+  final String? editedAt;
+  final String? editedByName;
+
+  /// Можно ли исправить сейчас: срок присылает сервер, решает тоже он.
+  bool canEditAt(DateTime now) {
+    final until = DateTime.tryParse(editableUntil ?? '');
+    return until != null && until.isAfter(now);
+  }
 
   bool get mine => side == 'staff';
 
@@ -285,6 +301,9 @@ class StoreMessage {
     createdAt: '${json['created_at'] ?? ''}',
     deliveredAt: _str(json['delivered_at']),
     readAt: _str(json['read_at']),
+    editableUntil: _str(json['editable_until']),
+    editedAt: _str(json['edited_at']),
+    editedByName: _str(json['edited_by_name']),
   );
 }
 
@@ -298,6 +317,12 @@ class StoreMessagesPage {
       items.any((m) => m.id == message.id)
       ? this
       : StoreMessagesPage(thread: thread, items: [...items, message]);
+
+  /// Исправленное сообщение — на том же месте ленты.
+  StoreMessagesPage replace(StoreMessage message) => StoreMessagesPage(
+    thread: thread,
+    items: [for (final m in items) m.id == message.id ? message : m],
+  );
 
   factory StoreMessagesPage.fromJson(Map<String, dynamic> json) =>
       StoreMessagesPage(

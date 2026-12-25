@@ -283,6 +283,7 @@ class StoreChatScreen extends StatefulWidget {
 
 class _StoreChatScreenState extends State<StoreChatScreen> {
   final _text = TextEditingController();
+  final _focus = FocusNode();
   Timer? _poll;
   StoreMessagesPage? _page;
   List<ChatAssignee> _assignees = const [];
@@ -291,6 +292,14 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
   var _sending = false;
   var _closed = false;
   var _reading = false;
+
+  /// Исправляемое сообщение; [_draft] — недописанный ответ, он вернётся в поле
+  /// после исправления или отмены.
+  StoreMessage? _editing;
+  var _draft = '';
+
+  /// Растёт с каждым исправлением: лента, запрошенная раньше, несёт старый текст.
+  var _editRev = 0;
 
   StoreChatRepository get _repo => widget.repo;
 
@@ -316,13 +325,16 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
   void dispose() {
     _poll?.cancel();
     _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
   Future<void> _load({bool silent = false}) async {
+    final rev = _editRev;
     try {
       final page = await _repo.messages(widget.threadId);
       if (!mounted) return;
+      if (rev != _editRev) return await _load(silent: silent);
       setState(() {
         _page = page;
         _error = null;
@@ -359,6 +371,49 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
         _page = _page?.append(msg);
         _sending = false;
       });
+    } catch (error) {
+      _onSendError(error);
+    }
+  }
+
+  void _setText(String value) {
+    _text.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+  }
+
+  void _startEdit(StoreMessage message) {
+    if (_sending) return;
+    setState(() {
+      if (_editing == null) _draft = _text.text;
+      _editing = message;
+    });
+    _setText(message.text ?? '');
+    _focus.requestFocus();
+  }
+
+  void _stopEdit() {
+    setState(() => _editing = null);
+    _setText(_draft);
+    _draft = '';
+  }
+
+  Future<void> _saveEdit() async {
+    final editing = _editing;
+    final value = _text.text.trim();
+    if (editing == null || value.isEmpty || _sending) return;
+    if (value == editing.text?.trim()) return _stopEdit();
+    setState(() => _sending = true);
+    try {
+      final msg = await _repo.editMessage(widget.threadId, editing.id, value);
+      if (!mounted) return;
+      setState(() {
+        _editRev++;
+        _page = _page?.replace(msg);
+        _sending = false;
+      });
+      _stopEdit();
     } catch (error) {
       _onSendError(error);
     }
@@ -444,7 +499,8 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
       if (mounted) careSnack(context, language.resolveMessage('$error'));
       return;
     }
-    if (!mounted) return;
+    // Пока шаблоны грузились, могли начать исправление — в него не вставляем.
+    if (!mounted || _editing != null) return;
     final templates = _templates!;
     final picked = await showModalBottomSheet<String>(
       context: context,
@@ -486,6 +542,10 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
     final text = context.textStyles;
     final page = _page;
     final thread = page?.thread;
+    final blocked =
+        thread != null && (thread.gone || !thread.chatOn || _closed);
+    final canEdit = widget.canAct && !blocked;
+    final now = DateTime.now();
 
     Widget body;
     if (page == null) {
@@ -503,13 +563,16 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
               reverse: true,
               padding: const EdgeInsets.all(12),
               itemCount: items.length,
-              itemBuilder: (_, i) =>
-                  _Bubble(message: items[i], thread: page.thread),
+              itemBuilder: (_, i) => _Bubble(
+                key: ValueKey(items[i].id),
+                message: items[i],
+                thread: page.thread,
+                editing: _editing?.id == items[i].id,
+                showEdit: canEdit && items[i].canEditAt(now),
+                onEdit: _sending ? null : () => _startEdit(items[i]),
+              ),
             );
     }
-
-    final blocked =
-        thread != null && (thread.gone || !thread.chatOn || _closed);
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -578,6 +641,11 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
               ),
             ),
           Expanded(child: body),
+          if (_editing != null && canEdit)
+            _EditingBar(
+              text: _editing!.text ?? '',
+              onCancel: _sending ? null : _stopEdit,
+            ),
           if (thread != null)
             SafeArea(
               top: false,
@@ -605,36 +673,43 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
                     : Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          PopupMenuButton<String>(
-                            tooltip: language.translate('loyalty_chat_attach'),
-                            icon: const Icon(TablerIcons.paperclip),
-                            enabled: !_sending,
-                            onSelected: (v) =>
-                                v == 'tpl' ? _pickTemplate() : _attach(v),
-                            itemBuilder: (_) => [
-                              PopupMenuItem(
-                                value: 'tpl',
-                                child: Text(
-                                  language.translate('loyalty_chat_template'),
-                                ),
+                          // При исправлении меняется только текст.
+                          if (_editing == null)
+                            PopupMenuButton<String>(
+                              tooltip: language.translate(
+                                'loyalty_chat_attach',
                               ),
-                              PopupMenuItem(
-                                value: 'photo',
-                                child: Text(
-                                  language.translate('loyalty_chat_photo'),
+                              icon: const Icon(TablerIcons.paperclip),
+                              enabled: !_sending,
+                              onSelected: (v) =>
+                                  v == 'tpl' ? _pickTemplate() : _attach(v),
+                              itemBuilder: (_) => [
+                                PopupMenuItem(
+                                  value: 'tpl',
+                                  child: Text(
+                                    language.translate('loyalty_chat_template'),
+                                  ),
                                 ),
-                              ),
-                              PopupMenuItem(
-                                value: 'file',
-                                child: Text(
-                                  language.translate('loyalty_chat_file'),
+                                PopupMenuItem(
+                                  value: 'photo',
+                                  child: Text(
+                                    language.translate('loyalty_chat_photo'),
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
+                                PopupMenuItem(
+                                  value: 'file',
+                                  child: Text(
+                                    language.translate('loyalty_chat_file'),
+                                  ),
+                                ),
+                              ],
+                            ),
                           Expanded(
                             child: TextField(
+                              key: const ValueKey('store-chat-input'),
                               controller: _text,
+                              focusNode: _focus,
+                              readOnly: _sending && _editing != null,
                               minLines: 1,
                               maxLines: 5,
                               maxLength: kStoreChatTextMax,
@@ -647,9 +722,22 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
                             ),
                           ),
                           IconButton(
-                            tooltip: language.translate('loyalty_chat_send'),
-                            onPressed: _sending ? null : _send,
-                            icon: Icon(TablerIcons.send, color: colors.brand),
+                            tooltip: language.translate(
+                              _editing == null
+                                  ? 'loyalty_chat_send'
+                                  : 'loyalty_chat_edit_save',
+                            ),
+                            onPressed: _sending
+                                ? null
+                                : _editing == null
+                                ? _send
+                                : _saveEdit,
+                            icon: Icon(
+                              _editing == null
+                                  ? TablerIcons.send
+                                  : TablerIcons.check,
+                              color: colors.brand,
+                            ),
                           ),
                         ],
                       ),
@@ -661,11 +749,75 @@ class _StoreChatScreenState extends State<StoreChatScreen> {
   }
 }
 
+/// Плашка над полем: какое сообщение исправляем и крестик отмены.
+class _EditingBar extends StatelessWidget {
+  const _EditingBar({required this.text, required this.onCancel});
+
+  final String text;
+
+  /// null — правка уходит на сервер, отменить нельзя.
+  final VoidCallback? onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final language = context.watch<LanguageCubit>();
+    final colors = context.colors;
+    final styles = context.textStyles;
+    return Container(
+      color: colors.surfaceNested,
+      padding: const EdgeInsets.only(left: 16, right: 4),
+      child: Row(
+        children: [
+          Icon(TablerIcons.pencil, size: 18, color: colors.brand),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  language.translate('loyalty_chat_editing'),
+                  style: styles.smallSans.copyWith(
+                    color: colors.brand,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  text.replaceAll('\n', ' '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: styles.smallSans.copyWith(color: colors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: language.translate('common_cancel'),
+            onPressed: onCancel,
+            icon: const Icon(TablerIcons.x, size: 20),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.message, required this.thread});
+  const _Bubble({
+    super.key,
+    required this.message,
+    required this.thread,
+    required this.editing,
+    required this.showEdit,
+    required this.onEdit,
+  });
 
   final StoreMessage message;
   final StoreThread thread;
+
+  /// Это сообщение сейчас исправляют.
+  final bool editing;
+  final bool showEdit;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -753,65 +905,114 @@ class _Bubble extends StatelessWidget {
       content = SelectableText(m.text ?? '', style: TextStyle(color: fg));
     }
 
+    final bubble = Container(
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.sizeOf(context).width * 0.8,
+      ),
+      margin: const EdgeInsets.symmetric(vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: mine
+            ? colors.brand
+            : system
+            ? colors.surfaceNested
+            : colors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: editing
+            ? Border.all(color: colors.textPrimary, width: 2)
+            : mine
+            ? null
+            : Border.all(color: colors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (mine && (m.isAuto || m.staffName != null))
+            Text(
+              m.isAuto ? language.translate('loyalty_chat_auto') : m.staffName!,
+              style: text.smallSans.copyWith(
+                color: fg.withValues(alpha: 0.8),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          content,
+          const SizedBox(height: 2),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (m.editedAt != null) ...[
+                Tooltip(
+                  message: language.translate(
+                    m.editedByName == null
+                        ? 'loyalty_chat_edited_at'
+                        : 'loyalty_chat_edited_by',
+                    params: {
+                      'at': careDate(m.editedAt, withTime: true),
+                      'name': m.editedByName ?? '',
+                    },
+                  ),
+                  triggerMode: TooltipTriggerMode.tap,
+                  showDuration: const Duration(seconds: 4),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Text(
+                      language.translate('loyalty_chat_edited'),
+                      style: text.smallSans.copyWith(
+                        color: fg.withValues(alpha: 0.7),
+                        fontSize: 11,
+                        decoration: TextDecoration.underline,
+                        decorationColor: fg.withValues(alpha: 0.7),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                careDate(m.createdAt, withTime: true),
+                style: text.smallSans.copyWith(
+                  color: fg.withValues(alpha: 0.7),
+                  fontSize: 11,
+                ),
+              ),
+              if (mine) ...[
+                const SizedBox(width: 4),
+                Icon(
+                  m.readBy(thread) ? TablerIcons.checks : TablerIcons.check,
+                  size: 14,
+                  color: fg.withValues(alpha: 0.8),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+
     return Align(
       alignment: system
           ? Alignment.center
           : mine
           ? Alignment.centerRight
           : Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.sizeOf(context).width * 0.8,
-        ),
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: mine
-              ? colors.brand
-              : system
-              ? colors.surfaceNested
-              : colors.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: mine ? null : Border.all(color: colors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (mine && (m.isAuto || m.staffName != null))
-              Text(
-                m.isAuto
-                    ? language.translate('loyalty_chat_auto')
-                    : m.staffName!,
-                style: text.smallSans.copyWith(
-                  color: fg.withValues(alpha: 0.8),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            content,
-            const SizedBox(height: 2),
-            Row(
+      child: showEdit
+          ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  careDate(m.createdAt, withTime: true),
-                  style: text.smallSans.copyWith(
-                    color: fg.withValues(alpha: 0.7),
-                    fontSize: 11,
+                // Карандаш рядом, а не долгое нажатие: оно выделяет текст.
+                IconButton(
+                  tooltip: language.translate('loyalty_chat_edit'),
+                  onPressed: onEdit,
+                  icon: Icon(
+                    TablerIcons.pencil,
+                    size: 18,
+                    color: colors.textSecondary,
                   ),
                 ),
-                if (mine) ...[
-                  const SizedBox(width: 4),
-                  Icon(
-                    m.readBy(thread) ? TablerIcons.checks : TablerIcons.check,
-                    size: 14,
-                    color: fg.withValues(alpha: 0.8),
-                  ),
-                ],
+                Flexible(child: bubble),
               ],
-            ),
-          ],
-        ),
-      ),
+            )
+          : bubble,
     );
   }
 }

@@ -92,6 +92,19 @@ class ApiStoreChatRepository implements StoreChatRepository {
   );
 
   @override
+  Future<StoreMessage> editMessage(int threadId, int messageId, String text) =>
+      loyaltyApiCall(
+        () => _sending(() async {
+          final response = await _dio.patch<dynamic>(
+            '/store-chats/$threadId/messages/$messageId',
+            data: {'text': text.trim()},
+          );
+          return StoreMessage.fromJson(asJsonMap(response.data));
+        }),
+        fallback: ErrorKeys.saveFailed,
+      );
+
+  @override
   Future<StoreMessage> sendFile(
     int threadId, {
     required List<int> bytes,

@@ -75,6 +75,50 @@ void main() {
     },
   );
 
+  test('store chat edit PATCHes the message and parses new fields', () async {
+    final a = _Adapter({
+      'id': 120,
+      'thread_id': 5,
+      'side': 'staff',
+      'kind': 'text',
+      'text': 'Заказ готов',
+      'created_at': '2026-12-25T09:10:00+00:00',
+      'editable_until': '2026-12-27T09:10:00+00:00',
+      'edited_at': '2026-12-25T09:12:30+00:00',
+      'edited_by_name': 'Мадина',
+    });
+    final m = await ApiStoreChatRepository(
+      dio: _dio(a),
+    ).editMessage(5, 120, ' Заказ готов ');
+    expect(a.last!.method, 'PATCH');
+    expect(a.last!.path, '/store-chats/5/messages/120');
+    expect(a.last!.data, {'text': 'Заказ готов'});
+    expect(m.editedByName, 'Мадина');
+    expect(m.canEditAt(DateTime.utc(2026, 12, 27, 9, 9)), isTrue);
+    expect(m.canEditAt(DateTime.utc(2026, 12, 27, 9, 10)), isFalse);
+  });
+
+  test('store chat edit errors keep the server message', () async {
+    Future<StoreMessage> edit(String code, String message) =>
+        ApiStoreChatRepository(
+          dio: _dio(
+            _Adapter({
+              'detail': {'code': code, 'message': message},
+            }, status: 409),
+          ),
+        ).editMessage(5, 120, 'x');
+    await expectLater(
+      edit('edit_expired', 'Прошло больше 48 часов'),
+      throwsA(
+        predicate((e) => e.toString().contains('Прошло больше 48 часов')),
+      ),
+    );
+    await expectLater(
+      edit('member_deleted', 'Клиент удалил аккаунт'),
+      throwsA(isA<StoreChatClosedException>()),
+    );
+  });
+
   test('preview parses gift and personal gift blocks', () {
     final p = LoyaltyPreview.fromJson({
       'id': 9,

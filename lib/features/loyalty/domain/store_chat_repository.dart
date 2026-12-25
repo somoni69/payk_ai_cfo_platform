@@ -15,6 +15,9 @@ abstract class StoreChatRepository {
 
   Future<StoreMessage> send(int threadId, String text);
 
+  /// Исправить текст сотрудника (48 часов с отправки): то же сообщение целиком.
+  Future<StoreMessage> editMessage(int threadId, int messageId, String text);
+
   Future<StoreMessage> sendFile(
     int threadId, {
     required List<int> bytes,
