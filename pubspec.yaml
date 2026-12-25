@@ -2,7 +2,7 @@ name: payk_ai_cfo_platform
 description: "Payk Business mobile"
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 
-version: 1.0.11+22
+version: 1.1.0+23
 
 environment:
   sdk: ^3.12.2
